@@ -48,7 +48,7 @@
       requestId: 0,
     },
     detailCache: new Map(),
-    poster: { open: false, renderId: 0, id: "", link: "", blob: null, blobUrl: null },
+    poster: { open: false, renderId: 0, id: "", link: "", blob: null, blobUrl: null, dataUrl: "" },
   };
   let observer = null;
   let toastTimer = null;
@@ -199,6 +199,7 @@
       state.poster.blobUrl = null;
     }
     state.poster.blob = null;
+    state.poster.dataUrl = "";
   }
 
   function canvasToBlob(canvas) {
@@ -266,11 +267,36 @@
     (typeof navigator !== "undefined" && navigator.maxTouchPoints > 0);
 
   const LONG_PRESS_TIP = "请长按海报图片，选择「保存图片」存入相册";
+  const DOWNLOAD_FALLBACK_TIP = "已开始下载；若相册未显示，请长按海报图片保存";
+
+  // 微信/QQ 内置浏览器的分享与下载能力不可靠（下载被拦截、分享到 QQ 的“保存到本地”常写入失败），
+  // 这类环境直接用 data URL 图片引导长按保存
+  function isInAppWeChatOrQQ() {
+    const ua = (typeof navigator !== "undefined" && navigator.userAgent) || "";
+    return /MicroMessenger/i.test(ua) || /(?:^|[\s;])QQ\/\d/i.test(ua);
+  }
+
+  function downloadDataPoster(filename) {
+    if (!state.poster.dataUrl) return false;
+    try {
+      triggerDownload(state.poster.dataUrl, filename);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function touchDownloadFallback(filename) {
+    const ok = downloadDataPoster(filename);
+    showToast(ok ? DOWNLOAD_FALLBACK_TIP : LONG_PRESS_TIP);
+  }
 
   function downloadPoster(filename) {
     try {
       if (state.poster.blob) {
         triggerDownload(URL.createObjectURL(state.poster.blob), filename);
+      } else if (state.poster.dataUrl) {
+        triggerDownload(state.poster.dataUrl, filename);
       } else {
         triggerDownload(posterCanvas.toDataURL("image/png"), filename);
       }
@@ -281,6 +307,10 @@
   }
 
   function savePosterOnTouch(filename) {
+    if (isInAppWeChatOrQQ()) {
+      showToast(LONG_PRESS_TIP);
+      return;
+    }
     const blob = state.poster.blob;
     let file = null;
     if (blob && typeof File === "function") {
@@ -299,8 +329,8 @@
       }
     }
     if (!canShare) {
-      // 微信/QQ 等内置浏览器不支持 Web Share API，blob 下载也往往无反应：直接引导长按保存
-      showToast(LONG_PRESS_TIP);
+      // 不支持文件分享的手机浏览器：直接触发下载，同时提示可长按图片保存到相册
+      touchDownloadFallback(filename);
       return;
     }
     let settled = false;
@@ -323,17 +353,17 @@
       if (settled) return;
       settled = true;
       cleanup();
-      // 少数浏览器声称支持分享却没有弹出面板，给用户一个明确的长按保存提示兜底
+      // 少数浏览器声称支持分享却没有弹出面板，改用下载 + 长按保存提示兜底
       try {
-        if (!document.hidden && !userAway) showToast(LONG_PRESS_TIP);
+        if (!document.hidden && !userAway) touchDownloadFallback(filename);
       } catch {
-        showToast(LONG_PRESS_TIP);
+        touchDownloadFallback(filename);
       }
     }, 1500);
     const fallback = () => {
       settled = true;
       cleanup();
-      showToast(LONG_PRESS_TIP);
+      touchDownloadFallback(filename);
     };
     try {
       const result = navigator.share({ files: [file], title: "AI Daily 分享海报" });
@@ -343,8 +373,8 @@
             if (settled) return;
             settled = true;
             cleanup();
-            // 没有离开页面、瞬间就“成功”的分享多为浏览器空实现，补充长按保存提示
-            if (!userAway && Date.now() - startedAt < 800) showToast(LONG_PRESS_TIP);
+            // 没有离开页面、瞬间就“成功”的分享多为浏览器空实现，补充下载与长按保存提示
+            if (!userAway && Date.now() - startedAt < 800) touchDownloadFallback(filename);
           },
           (err) => {
             if (settled) return;
@@ -359,7 +389,7 @@
       } else {
         settled = true;
         cleanup();
-        showToast(LONG_PRESS_TIP);
+        touchDownloadFallback(filename);
       }
     } catch {
       fallback();
@@ -416,30 +446,28 @@
       closePoster();
       return;
     }
+    // 预览使用 data URL 而非 blob: URL——微信/QQ 等内置浏览器无法对 blob 图片长按保存
+    // （提示“保存图片到手机失败”），data URL 图片可正常长按保存
+    let dataUrl = "";
+    try {
+      dataUrl = posterCanvas.toDataURL("image/png");
+    } catch {
+      dataUrl = "";
+    }
+    if (rid !== state.poster.renderId || !state.poster.open) return;
+    if (!dataUrl || !posterImg) {
+      showToast("海报生成失败，请稍后重试");
+      closePoster();
+      return;
+    }
+    state.poster.dataUrl = dataUrl;
+    posterImg.src = dataUrl;
+    posterImg.hidden = false;
+    setPosterReady(true);
+    // 系统分享面板需要 File/Blob，异步生成，不阻塞海报预览
     canvasToBlob(posterCanvas).then((blob) => {
-      if (rid !== state.poster.renderId || !state.poster.open) return;
-      revokePosterBlob();
-      let src = "";
-      if (blob) {
-        state.poster.blob = blob;
-        state.poster.blobUrl = URL.createObjectURL(blob);
-        src = state.poster.blobUrl;
-      } else {
-        // 极端情况下 toBlob 不可用，退回 dataURL；此时只能走下载
-        try {
-          src = posterCanvas.toDataURL("image/png");
-        } catch {
-          src = "";
-        }
-      }
-      if (!src || !posterImg) {
-        showToast("海报生成失败，请稍后重试");
-        closePoster();
-        return;
-      }
-      posterImg.src = src;
-      posterImg.hidden = false;
-      setPosterReady(true);
+      if (!blob || rid !== state.poster.renderId || !state.poster.open) return;
+      state.poster.blob = blob;
     });
   }
 
