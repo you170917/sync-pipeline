@@ -23,6 +23,7 @@
   const posterImg = document.getElementById("posterImg");
   const posterLoading = document.getElementById("posterLoading");
   const posterSave = document.getElementById("posterSave");
+  const posterHint = document.getElementById("posterHint");
   const posterClose = document.getElementById("posterClose");
   const toTop = document.getElementById("toTop");
 
@@ -217,6 +218,7 @@
   function setPosterReady(ready) {
     if (posterLoading) posterLoading.hidden = ready;
     if (posterSave) posterSave.disabled = !ready;
+    if (posterHint) posterHint.hidden = !(ready && IS_TOUCH);
   }
 
   function closePoster() {
@@ -263,6 +265,8 @@
     (typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches) ||
     (typeof navigator !== "undefined" && navigator.maxTouchPoints > 0);
 
+  const LONG_PRESS_TIP = "请长按海报图片，选择「保存图片」存入相册";
+
   function downloadPoster(filename) {
     try {
       if (state.poster.blob) {
@@ -270,42 +274,106 @@
       } else {
         triggerDownload(posterCanvas.toDataURL("image/png"), filename);
       }
-      // 手机端浏览器下载目录不进系统相册，提示用户可长按预览图直接存入相册
-      showToast(IS_TOUCH ? "已下载，长按海报图片可存入相册" : "海报已保存到本地");
+      showToast("海报已保存到本地");
     } catch {
       showToast("保存失败，请长按图片保存到相册");
+    }
+  }
+
+  function savePosterOnTouch(filename) {
+    const blob = state.poster.blob;
+    let file = null;
+    if (blob && typeof File === "function") {
+      try {
+        file = new File([blob], filename, { type: "image/png" });
+      } catch {
+        file = null;
+      }
+    }
+    let canShare = false;
+    if (file && typeof navigator.share === "function" && typeof navigator.canShare === "function") {
+      try {
+        canShare = !!navigator.canShare({ files: [file] });
+      } catch {
+        canShare = false;
+      }
+    }
+    if (!canShare) {
+      // 微信/QQ 等内置浏览器不支持 Web Share API，blob 下载也往往无反应：直接引导长按保存
+      showToast(LONG_PRESS_TIP);
+      return;
+    }
+    let settled = false;
+    let userAway = false;
+    const startedAt = Date.now();
+    const markHidden = () => {
+      if (document.hidden) userAway = true;
+    };
+    const markAway = () => {
+      userAway = true;
+    };
+    document.addEventListener("visibilitychange", markHidden);
+    window.addEventListener("blur", markAway);
+    const cleanup = () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", markHidden);
+      window.removeEventListener("blur", markAway);
+    };
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      // 少数浏览器声称支持分享却没有弹出面板，给用户一个明确的长按保存提示兜底
+      try {
+        if (!document.hidden && !userAway) showToast(LONG_PRESS_TIP);
+      } catch {
+        showToast(LONG_PRESS_TIP);
+      }
+    }, 1500);
+    const fallback = () => {
+      settled = true;
+      cleanup();
+      showToast(LONG_PRESS_TIP);
+    };
+    try {
+      const result = navigator.share({ files: [file], title: "AI Daily 分享海报" });
+      if (result && typeof result.then === "function") {
+        result.then(
+          () => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            // 没有离开页面、瞬间就“成功”的分享多为浏览器空实现，补充长按保存提示
+            if (!userAway && Date.now() - startedAt < 800) showToast(LONG_PRESS_TIP);
+          },
+          (err) => {
+            if (settled) return;
+            if (err && err.name === "AbortError") {
+              settled = true;
+              cleanup();
+              return; // 用户主动取消分享
+            }
+            fallback();
+          }
+        );
+      } else {
+        settled = true;
+        cleanup();
+        showToast(LONG_PRESS_TIP);
+      }
+    } catch {
+      fallback();
     }
   }
 
   function savePoster() {
     if (!state.poster.open || !posterCanvas || !posterCanvas.width) return;
     const filename = posterFilename(state.poster.id);
-    const blob = state.poster.blob;
-    // 手机端优先走系统分享面板（iOS/Android 可选“存储图像/保存到相册”）
-    if (IS_TOUCH && blob && typeof File === "function" && typeof navigator.share === "function") {
-      let file = null;
-      try {
-        file = new File([blob], filename, { type: "image/png" });
-      } catch {
-        file = null;
-      }
-      if (file && typeof navigator.canShare === "function") {
-        let canShare = false;
-        try {
-          canShare = navigator.canShare({ files: [file] });
-        } catch {
-          canShare = false;
-        }
-        if (canShare) {
-          navigator.share({ files: [file], title: "AI Daily 分享海报" }).catch((err) => {
-            if (err && err.name === "AbortError") return; // 用户取消分享
-            downloadPoster(filename);
-          });
-          return;
-        }
-      }
+    if (IS_TOUCH) {
+      savePosterOnTouch(filename);
+      return;
     }
-    // 桌面端或不支持分享时：同步触发下载，避免异步回调里丢失用户手势（Safari 更稳）
+    // 桌面端：同步触发下载，避免异步回调里丢失用户手势（Safari 更稳）
     downloadPoster(filename);
   }
 

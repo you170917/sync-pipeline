@@ -246,7 +246,7 @@
   // ---------- 正文排版：整词换行 + 行末禁止标点 + 两端对齐（自适应占满整行） ----------
   const NO_LINE_END = new Set(Array.from("（《「『【“‘([{"));
   const BODY_SIZES = [35, 34, 33, 32, 31, 30];
-  const BODY_MAX_LINES = 8;
+  const BODY_MAX_LINES = 10;
 
   function buildAtoms(text, breakHyphen) {
     const toks = tokenize(spaceCjkLatin(text), breakHyphen);
@@ -373,12 +373,14 @@
     return cx - x;
   }
 
-  // 自动选字号：默认 35px；若整词换行导致某行空隙过大或末行过短，则逐级缩小字号
-  function layoutBody(ctx, text, maxWidth) {
+  // 自动选字号：默认 35px；在 maxLines 行内能完整排下优先，其次才考虑行末空隙/孤行
+  function layoutBody(ctx, text, maxWidth, maxLines) {
+    const limit = typeof maxLines === "number" ? maxLines : BODY_MAX_LINES;
     const LIMIT_SLACK = maxWidth * 0.15;
     const ORPHAN_W = maxWidth * 0.22;
     let chosen = null;
-    let fallback = null;
+    let bestFit = null;
+    let smallest = null;
 
     for (const size of BODY_SIZES) {
       ctx.font = font(400, size);
@@ -391,13 +393,16 @@
       const orphan = n > 1 && lastW < ORPHAN_W;
       const score = worst + (orphan ? (ORPHAN_W - lastW) * 2 : 0);
       const cand = { size, atoms: measured.atoms, spaceW: measured.spaceW, packed, score };
-      if (!fallback || score < fallback.score) fallback = cand;
-      if (worst <= LIMIT_SLACK && !orphan) {
-        chosen = cand;
-        break;
+      smallest = cand;
+      if (n <= limit) {
+        if (!bestFit || score < bestFit.score) bestFit = cand;
+        if (worst <= LIMIT_SLACK && !orphan) {
+          chosen = cand;
+          break;
+        }
       }
     }
-    chosen = chosen || fallback;
+    chosen = chosen || bestFit || smallest;
     if (!chosen) return null;
 
     ctx.font = font(400, chosen.size);
@@ -406,26 +411,44 @@
     let lines = chosen.packed;
     let truncated = false;
 
-    if (lines.length > BODY_MAX_LINES) {
+    if (lines.length > limit) {
       truncated = true;
-      const keep = lines.slice(0, BODY_MAX_LINES).map((l) => ({ ...l }));
-      const ellW = ctx.measureText("…").width;
+      const keep = lines.slice(0, limit).map((l) => ({ ...l }));
       const last = keep[keep.length - 1];
-      let end = last.end;
-      while (end > last.start && /^[\s，。、；：！？,.;:!?]+$/u.test(atoms[end].text)) end--;
-      const widthOf = (s, e) => {
-        let w = 0;
-        for (let k = s; k <= e; k++) {
-          if (k > s && atoms[k].spaceBefore) w += chosen.spaceW;
-          w += atoms[k].w;
+      // 优先在最后一个完整句子处收尾（不加省略号，读起来是一段完整的提炼内容）
+      let sentEnd = -1;
+      const firstStart = keep[0].start;
+      for (let k = last.end; k >= firstStart; k--) {
+        if (/[。！？!?；;]$/u.test(atoms[k].text)) {
+          sentEnd = k;
+          break;
         }
-        return w;
-      };
-      while (end > last.start && widthOf(last.start, end) + ellW > maxWidth) end--;
-      last.end = end;
-      last.ellipsis = true;
-      atoms = atoms.slice(0, end + 1);
-      lines = keep;
+      }
+      if (sentEnd >= firstStart) {
+        let cutLine = keep.length - 1;
+        while (cutLine > 0 && keep[cutLine].start > sentEnd) cutLine--;
+        keep[cutLine].end = sentEnd;
+        keep[cutLine].ellipsis = false;
+        atoms = atoms.slice(0, sentEnd + 1);
+        lines = keep.slice(0, cutLine + 1);
+      } else {
+        const ellW = ctx.measureText("…").width;
+        let end = last.end;
+        while (end > last.start && /^[\s，。、；：！？,.;:!?]+$/u.test(atoms[end].text)) end--;
+        const widthOf = (s, e) => {
+          let w = 0;
+          for (let k = s; k <= e; k++) {
+            if (k > s && atoms[k].spaceBefore) w += chosen.spaceW;
+            w += atoms[k].w;
+          }
+          return w;
+        };
+        while (end > last.start && widthOf(last.start, end) + ellW > maxWidth) end--;
+        last.end = end;
+        last.ellipsis = true;
+        atoms = atoms.slice(0, end + 1);
+        lines = keep;
+      }
     }
 
     return {
@@ -505,6 +528,7 @@
     return {
       title: spaceCjkLatin(d.title || "AI Daily 精选"),
       body: spaceCjkLatin(d.detail || d.summary || ""),
+      summary: spaceCjkLatin(d.summary || ""),
       dateText: `${bp.year}.${bp.month}.${bp.day}`,
       sourceName: spaceCjkLatin(sourceName),
       domain: spaceCjkLatin(domain),
@@ -517,7 +541,7 @@
   const CARD_Y = 176;
   const CARD_W = 936;
   const PAD_X = 64;
-  const TITLE_SIZE = 64;
+  const TITLE_SIZES = [64, 58, 52, 48];
   const TITLE_LH = 84;
   const TITLE_MAX_LINES = 3;
   const ACCENT_H = 6;
@@ -529,6 +553,21 @@
   const CARD_PAD_TOP = 64;
   const CARD_PAD_BOTTOM = 56;
   const BOTTOM_MARGIN = 72;
+
+  // 标题自适应字号：3 行内尽量完整显示，字号缩到 52px 以下时允许多用 1 行，仍放不下才截断
+  function layoutTitle(ctx, text, maxWidth) {
+    let fallback = null;
+    for (const size of TITLE_SIZES) {
+      const maxLines = size <= 52 ? TITLE_MAX_LINES + 1 : TITLE_MAX_LINES;
+      ctx.font = font(700, size);
+      const wrapped = wrapText(ctx, text, maxWidth, maxLines);
+      const lh = Math.round(size * (TITLE_LH / 64));
+      const cand = { size, lh, lines: wrapped.lines, truncated: wrapped.truncated };
+      if (!wrapped.truncated) return cand;
+      fallback = cand;
+    }
+    return fallback;
+  }
 
   function renderPoster(canvas, data, options) {
     const opts = options || {};
@@ -545,10 +584,12 @@
     ctx.textBaseline = "top";
     ctx.textAlign = "left";
 
-    ctx.font = font(700, TITLE_SIZE);
-    const titleWrap = wrapText(ctx, item.title, innerW, TITLE_MAX_LINES);
+    const titleLayout = layoutTitle(ctx, item.title, innerW);
+    const titleLines = titleLayout ? titleLayout.lines : [];
+    const titleSize = titleLayout ? titleLayout.size : TITLE_SIZES[0];
+    const titleLh = titleLayout ? titleLayout.lh : TITLE_LH;
     const titleTop = CARD_Y + CARD_PAD_TOP;
-    const titleBottom = titleTop + titleWrap.lines.length * TITLE_LH;
+    const titleBottom = titleTop + titleLines.length * titleLh;
 
     const barTop = titleBottom + ACCENT_GAP;
     const barBottom = barTop + ACCENT_H;
@@ -556,7 +597,11 @@
     let bodyTop = barBottom;
     let body = null;
     if (item.body) {
-      body = layoutBody(ctx, item.body, innerW);
+      body = layoutBody(ctx, item.body, innerW, BODY_MAX_LINES);
+      // 详情较长、10 行内排不下完整内容时，改用站点已生成的提炼摘要（summary），避免海报里被截断
+      if (body && body.truncated && item.summary && item.summary !== item.body) {
+        body = layoutBody(ctx, item.summary, innerW, BODY_MAX_LINES) || body;
+      }
       if (body) bodyTop = barBottom + BODY_GAP;
     }
     const contentBottom = body
@@ -625,10 +670,10 @@
     ctx.restore();
 
     // 标题
-    ctx.font = font(700, TITLE_SIZE);
+    ctx.font = font(700, titleSize);
     ctx.fillStyle = T.title;
-    titleWrap.lines.forEach((line, i) => {
-      ctx.fillText(line, innerX, titleTop + i * TITLE_LH, innerW + 8);
+    titleLines.forEach((line, i) => {
+      ctx.fillText(line, innerX, titleTop + i * titleLh, innerW + 8);
     });
 
     // 蓝色信号短线

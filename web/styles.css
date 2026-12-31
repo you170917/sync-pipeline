@@ -506,6 +506,15 @@ body.poster-open { overflow: hidden; }
   display: flex;
   gap: 10px;
 }
+.poster-hint {
+  flex: none;
+  margin: 0;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.poster-hint[hidden] { display: none; }
 .poster-btn {
   height: 46px;
   padding: 0 18px;
