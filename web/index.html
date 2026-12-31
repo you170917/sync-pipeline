@@ -8,7 +8,7 @@
   <link rel="icon" type="image/svg+xml" href="/logo-mark.svg">
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-  <link rel="stylesheet" href="/styles.css?v=20261230-1">
+  <link rel="stylesheet" href="/styles.css?v=20261231-4">
 </head>
 <body>
   <div id="topbar-slot"></div>
@@ -30,7 +30,8 @@
       </div>
       <div class="poster-stage">
         <div id="posterLoading" class="poster-loading">正在生成海报…</div>
-        <canvas id="posterCanvas" aria-label="分享海报预览" hidden></canvas>
+        <canvas id="posterCanvas" aria-hidden="true" hidden></canvas>
+        <img id="posterImg" alt="分享海报，长按可保存到相册" hidden draggable="false">
       </div>
       <div class="poster-actions">
         <button id="posterSave" class="poster-btn poster-btn-primary" type="button" disabled>
@@ -43,6 +44,6 @@
 
   <script src="/config.js?v=20261231-1"></script>
   <script src="/poster.js?v=20261231-1"></script>
-  <script src="/app.js?v=20261231-1"></script>
+  <script src="/app.js?v=20261231-4"></script>
 </body>
 </html>

@@ -473,7 +473,8 @@ body.poster-open { overflow: hidden; }
   align-items: center;
   justify-content: center;
 }
-.poster-stage canvas {
+.poster-stage canvas,
+.poster-stage img {
   display: block;
   width: auto;
   height: auto;
@@ -484,7 +485,14 @@ body.poster-open { overflow: hidden; }
   background: #eef0f3;
   box-shadow: 0 10px 30px rgba(16, 24, 40, 0.16);
 }
-.poster-stage canvas[hidden] { display: none; }
+.poster-stage canvas[hidden],
+.poster-stage img[hidden] { display: none; }
+.poster-stage img {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: default;
+  touch-action: pan-y pinch-zoom;
+}
 .poster-loading {
   padding: 90px 0;
   text-align: center;

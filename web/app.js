@@ -20,6 +20,7 @@
   const lightboxImg = document.getElementById("lightbox-img");
   const posterModal = document.getElementById("posterModal");
   const posterCanvas = document.getElementById("posterCanvas");
+  const posterImg = document.getElementById("posterImg");
   const posterLoading = document.getElementById("posterLoading");
   const posterSave = document.getElementById("posterSave");
   const posterClose = document.getElementById("posterClose");
@@ -59,9 +60,24 @@
     const value = String(url || "").trim();
     return /^https?:\/\//i.test(value) ? value : "";
   }
+  // X 图片托管在 pbs.twimg.com（部分网络无法直连），统一走同源 /img 代理
+  const IMAGE_PROXY_HOSTS = new Set(["pbs.twimg.com"]);
+  function imageSrc(url) {
+    const safe = safeImageUrl(url);
+    if (!safe) return "";
+    try {
+      const u = new URL(safe);
+      if (IMAGE_PROXY_HOSTS.has(u.hostname.toLowerCase())) {
+        return `/img?u=${encodeURIComponent(safe)}`;
+      }
+    } catch {
+      /* ignore */
+    }
+    return safe;
+  }
   function openLightbox(url) {
     if (!lightbox || !lightboxImg) return;
-    const safe = safeImageUrl(url);
+    const safe = imageSrc(url);
     if (!safe || !lightbox.hidden) return;
     lightboxImg.src = safe;
     lightbox.hidden = false;
@@ -200,7 +216,6 @@
 
   function setPosterReady(ready) {
     if (posterLoading) posterLoading.hidden = ready;
-    if (posterCanvas) posterCanvas.hidden = !ready;
     if (posterSave) posterSave.disabled = !ready;
   }
 
@@ -211,6 +226,10 @@
     posterModal.hidden = true;
     document.body.classList.remove("poster-open");
     revokePosterBlob();
+    if (posterImg) {
+      posterImg.hidden = true;
+      posterImg.removeAttribute("src");
+    }
     if (posterCanvas) {
       posterCanvas.hidden = true;
       posterCanvas.width = 0;
@@ -240,21 +259,54 @@
     }, 4000);
   }
 
-  function savePoster() {
-    if (!posterCanvas || !posterCanvas.width || !state.poster.open) return;
-    const filename = posterFilename(state.poster.id);
-    // 同步触发下载，避免异步回调里丢失用户手势（Safari 更稳）
-    if (state.poster.blob) {
-      triggerDownload(URL.createObjectURL(state.poster.blob), filename);
-      showToast("海报已保存到本地");
-      return;
-    }
+  const IS_TOUCH =
+    (typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches) ||
+    (typeof navigator !== "undefined" && navigator.maxTouchPoints > 0);
+
+  function downloadPoster(filename) {
     try {
-      triggerDownload(posterCanvas.toDataURL("image/png"), filename);
-      showToast("海报已保存到本地");
+      if (state.poster.blob) {
+        triggerDownload(URL.createObjectURL(state.poster.blob), filename);
+      } else {
+        triggerDownload(posterCanvas.toDataURL("image/png"), filename);
+      }
+      // 手机端浏览器下载目录不进系统相册，提示用户可长按预览图直接存入相册
+      showToast(IS_TOUCH ? "已下载，长按海报图片可存入相册" : "海报已保存到本地");
     } catch {
-      showToast("保存失败，请长按图片保存");
+      showToast("保存失败，请长按图片保存到相册");
     }
+  }
+
+  function savePoster() {
+    if (!state.poster.open || !posterCanvas || !posterCanvas.width) return;
+    const filename = posterFilename(state.poster.id);
+    const blob = state.poster.blob;
+    // 手机端优先走系统分享面板（iOS/Android 可选“存储图像/保存到相册”）
+    if (IS_TOUCH && blob && typeof File === "function" && typeof navigator.share === "function") {
+      let file = null;
+      try {
+        file = new File([blob], filename, { type: "image/png" });
+      } catch {
+        file = null;
+      }
+      if (file && typeof navigator.canShare === "function") {
+        let canShare = false;
+        try {
+          canShare = navigator.canShare({ files: [file] });
+        } catch {
+          canShare = false;
+        }
+        if (canShare) {
+          navigator.share({ files: [file], title: "AI Daily 分享海报" }).catch((err) => {
+            if (err && err.name === "AbortError") return; // 用户取消分享
+            downloadPoster(filename);
+          });
+          return;
+        }
+      }
+    }
+    // 桌面端或不支持分享时：同步触发下载，避免异步回调里丢失用户手势（Safari 更稳）
+    downloadPoster(filename);
   }
 
   async function openPoster(item, id) {
@@ -268,6 +320,10 @@
     state.poster.link = `${location.origin}/topic/${encodeURIComponent(key)}`;
     revokePosterBlob();
     setPosterReady(false);
+    if (posterImg) {
+      posterImg.hidden = true;
+      posterImg.removeAttribute("src");
+    }
     posterModal.hidden = false;
     document.body.classList.add("poster-open");
 
@@ -292,12 +348,30 @@
       closePoster();
       return;
     }
-    setPosterReady(true);
     canvasToBlob(posterCanvas).then((blob) => {
-      if (!blob || rid !== state.poster.renderId || !state.poster.open) return;
+      if (rid !== state.poster.renderId || !state.poster.open) return;
       revokePosterBlob();
-      state.poster.blob = blob;
-      state.poster.blobUrl = URL.createObjectURL(blob);
+      let src = "";
+      if (blob) {
+        state.poster.blob = blob;
+        state.poster.blobUrl = URL.createObjectURL(blob);
+        src = state.poster.blobUrl;
+      } else {
+        // 极端情况下 toBlob 不可用，退回 dataURL；此时只能走下载
+        try {
+          src = posterCanvas.toDataURL("image/png");
+        } catch {
+          src = "";
+        }
+      }
+      if (!src || !posterImg) {
+        showToast("海报生成失败，请稍后重试");
+        closePoster();
+        return;
+      }
+      posterImg.src = src;
+      posterImg.hidden = false;
+      setPosterReady(true);
     });
   }
 
@@ -617,7 +691,7 @@
       ? `<div class="detail-images" aria-label="话题配图">${images
           .map(
             (url) => `<button type="button" class="detail-image-btn" data-full="${esc(url)}" aria-label="点击放大图片" title="点击放大图片">
-              <img src="${esc(url)}" alt="话题配图" loading="lazy" decoding="async" referrerpolicy="no-referrer">
+              <img src="${esc(imageSrc(url))}" alt="话题配图" loading="lazy" decoding="async" referrerpolicy="no-referrer">
             </button>`
           )
           .join("")}</div>`
