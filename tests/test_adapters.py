@@ -1246,3 +1246,55 @@ GLM-5.4 新一代旗舰模型上线
     assert res.items[0].title == "GLM-5.4 模型 API 上线"
     assert res.items[0].published_at.date().isoformat() == "2026-12-02"
     assert "多模态输入" in res.items[0].content_text
+
+
+def test_html_adapter_item_section_mode_only_top_n_no_walk_old_sections():
+    sections = "\n".join(
+        f'<h2 id="v{i}">2026-12-{20 - i:02d} 版本 {i} 发布</h2><p>内容 {i} {"x" * 20}</p>'
+        for i in range(7)
+    )
+    page = f'<div class="VPDoc">{sections}</div>'
+    src = SourceConfig(
+        id="changelog",
+        name="Changelog",
+        type="html",
+        url="https://example.com/changelog",
+        max_items_per_run=5,
+        parser=HtmlParserConfig(
+            base_url="https://example.com",
+            item_selector=".VPDoc h2",
+            item_section_mode=True,
+            max_detail_fetches=5,
+        ),
+    )
+    ctx = make_ctx(lambda r: httpx.Response(200, text=page))
+    first = HtmlAdapter().fetch(src, SourceState(source_id="changelog"), ctx)
+    assert len(first.items) == 5
+    assert all(it.extra.get("no_enrich") is True for it in first.items)
+    second = HtmlAdapter().fetch(src, first.state, ctx)
+    assert second.items == []  # 顶部 5 条都已见过，不再向下翻历史条目
+
+
+def test_html_adapter_item_section_mode_skip_undated_sections():
+    page = """<div class="VPDoc">
+      <h2 id="_5-14-2">5.14.2 版本发布（2026-12-29）[灰度中]</h2><p>最新内容</p>
+      <h2 id="_4-24-0">4.24.0 版本发布 🚀</h2><p>老版本无日期</p>
+      <h2 id="_5-14-1">5.14.1 版本发布（2026-12-25）[灰度中]</h2><p>上一版本</p>
+    </div>"""
+    src = SourceConfig(
+        id="wb",
+        name="WorkBuddy",
+        type="html",
+        url="https://example.com/changelog",
+        max_items_per_run=5,
+        parser=HtmlParserConfig(
+            base_url="https://example.com",
+            item_selector=".VPDoc h2",
+            item_title_selector="h2",
+            item_section_mode=True,
+            skip_undated=True,
+            max_detail_fetches=5,
+        ),
+    )
+    res = HtmlAdapter().fetch(src, SourceState(source_id="wb"), make_ctx(lambda r: httpx.Response(200, text=page)))
+    assert [it.title for it in res.items] == ["5.14.2 版本发布（2026-12-29）[灰度中]", "5.14.1 版本发布（2026-12-25）[灰度中]"]

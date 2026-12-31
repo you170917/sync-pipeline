@@ -309,6 +309,9 @@ def enrich_item(item: RawItem, ctx: RunContext, cfg: PipelineConfig) -> RawItem:
     e = cfg.enrichment
     if not e.enabled:
         return item
+    # 同页锚点/query 生成的条目（url 即来源列表页本身）：抓回整页会错取到页面顶部最新内容，跳过补全
+    if (item.extra or {}).get("no_enrich"):
+        return item
     pdf_url = str((item.extra or {}).get("pdf_url") or "")
     if len(item.content_text or "") >= e.min_content_chars and not pdf_url:
         return item

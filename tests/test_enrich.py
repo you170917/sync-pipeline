@@ -305,3 +305,12 @@ def test_fetch_pdf_rejects_non_pdf_response():
 
     ctx = make_ctx(handler)
     assert _fetch_pdf("https://example.com/a.pdf", ctx, 5.0, 5000) == ""
+
+
+def test_enrich_skips_same_page_marker():
+    def handler(request):
+        raise AssertionError("should not fetch")
+
+    item = make_item(content_text="短内容", extra={"no_enrich": True})
+    out = enrich_item(item, make_ctx(handler), PipelineConfig(enrichment=EnrichmentConfig()))
+    assert out is item

@@ -262,9 +262,10 @@ class HtmlAdapter(BaseAdapter):
         limit = max(1, min(int(parser.max_detail_fetches or source.max_items_per_run), source.max_items_per_run))
         items: list[RawItem] = []
 
-        for node in tree.css(parser.item_selector or ""):
-            if len(items) >= limit:
-                break
+        # 单页多条目列表按页面顺序视为「最新在前」：每轮只处理顶部 limit 条，
+        # 已见条目跳过但不再继续向下翻历史条目（否则更新日志会被逐轮翻出陈年旧版本）
+        nodes = tree.css(parser.item_selector or "")[:limit]
+        for node in nodes:
             title = ""
             if parser.item_title_selector:
                 tn = node.css_first(parser.item_title_selector)
@@ -353,8 +354,12 @@ class HtmlAdapter(BaseAdapter):
             if published_at is None:
                 # 英文日期标题（如 "December 23, 2026"）
                 published_at = parse_datetime(node.text(strip=True)[:80])
+            if parser.skip_undated and published_at is None:
+                # 无日期的条目（通常是陈年历史版本）无法按时间过滤，直接跳过
+                continue
 
             url = ""
+            same_page = False
             if parser.item_link_selector:
                 a = node.css_first(parser.item_link_selector)
                 href = (a.attributes.get("href") or "").strip() if a else ""
@@ -376,6 +381,7 @@ class HtmlAdapter(BaseAdapter):
                 token = "-".join(dict.fromkeys(token_parts)) or sha1(f"{title}|{content}")[:12]
                 sep = "&" if "?" in (source.url or "") else "?"
                 url = canonicalize_url(f"{source.url or base_url}{sep}update={token}")
+                same_page = True
 
             if not url or url in seen_set:
                 continue
@@ -393,6 +399,7 @@ class HtmlAdapter(BaseAdapter):
                     fetched_at=utcnow(),
                     content_text=content or title,
                     images=images,
+                    extra={"no_enrich": True} if same_page else {},
                 )
             )
 

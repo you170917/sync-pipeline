@@ -3627,6 +3627,7 @@ sources:
       item_selector: ".VPDoc h2"
       item_title_selector: "h2"
       item_section_mode: true
+      skip_undated: true      # 4.x 等历史章节标题无日期，跳过避免被当作新发布入库
       max_detail_fetches: 5
 
   - id: trae_changelog
