@@ -181,8 +181,7 @@ body.detail-mode .topbar-inner { max-width: var(--detail-max); }
   word-wrap: break-word;
   overflow-wrap: break-word;
   overflow-wrap: anywhere;
-  text-align: justify;
-  text-justify: inter-ideograph;
+  text-align: left;
 }
 .card-summary {
   display: block;
@@ -280,8 +279,7 @@ body.detail-mode .topbar-inner { max-width: var(--detail-max); }
   word-wrap: break-word;
   overflow-wrap: break-word;
   overflow-wrap: anywhere;
-  text-align: justify;
-  text-justify: inter-ideograph;
+  text-align: left;
 }
 .detail-meta {
   display: flex; align-items: center; justify-content: space-between;
