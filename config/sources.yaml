@@ -1,0 +1,3755 @@
+version: 1
+
+# ============================================================
+# 信源注册表（增删入口①：直接改本文件；也可用 CLI）
+# 信源清单文档保存在本地 docs/信息源清单.md（不随仓库分发；增删/启停信源后请本地同步）
+#   python -m pipeline sources list
+#   python -m pipeline sources validate
+#   python -m pipeline sources add --id xxx --type rss --url ... --name ... --tier 0
+#   python -m pipeline sources disable xxx / enable xxx / remove xxx
+# ============================================================
+
+defaults:
+  enabled: true
+  fetch_interval_min: 60
+  timeout_sec: 20
+  max_items_per_run: 20
+
+# X（Twitter）数据源：XFeedAPI（https://xfeedapi.com，支付宝充值，$1=100,000 credits，永不失效）
+# 用户时间线 /twitter/user/tweets 按返回推文计费：12 credits/条、非空请求最低 30 credits，
+# 支持 sinceTime 服务端增量；每个启用账号 1 次请求（按各自 last_published_at 计算 sinceTime）。
+# 密钥来自环境变量 XFEEDAPI_API_KEY；旧 TwittrAPI 不再充值（不支持支付宝），provider 仍保留在仓库。
+x_provider:
+  type: xfeedapi        # none | xfeedapi | twittrapi | socialdata | third_party | rsshub | official
+  monthly_budget_usd: 10
+  max_requests_per_run: 70     # 每轮 62 个启用账号各 1 次请求（12 小时整点轮次）+ 少量余量
+  max_tweets_per_run: 400
+  first_run_lookback_hours: 24
+  count_per_user: 20           # 仅 TwittrAPI 使用
+  min_request_interval_sec: 0.3  # XFeedAPI Starter（$10 档）4 QPS / 6 并发 → 0.3s 间隔（试用档 0.2 QPS 时为 5.1）
+
+llm:
+  model: deepseek-flash            # 可被环境变量 LLM_MODEL / MODEL 覆盖
+  fallback_model: ""
+  temperature: 0.2
+  max_output_tokens: 2000          # 输出含卡片摘要 + 话题正文（约 160-220 字，上限 240 字），需留足预算
+  extra_body:
+    thinking: { type: disabled }   # 信息摘要任务无需深度思考，关闭后更快更省；如换模型不支持请清空此项
+
+tags_config: config/tags.yaml
+
+sources:
+  # ---------------- 厂商官方博客 / 新闻页（T0） ----------------
+  - id: openai_blog
+    name: "OpenAI News"
+    type: rss
+    url: "https://openai.com/news/rss.xml"
+    vendor: "OpenAI"
+    tier: 0
+    max_items_per_run: 10
+
+  - id: anthropic_blog
+    name: "Anthropic News"
+    type: html
+    url: "https://www.anthropic.com/news"
+    vendor: "Anthropic"
+    tier: 0
+    max_items_per_run: 8
+    parser:
+      base_url: "https://www.anthropic.com"
+      list_selector: "a[href^='/news/']"
+      link_regex: "^/news/(?!(?:announcements|features|risk-report-updates|security|partnerships|product|policy|safeguards)/?$)[^/?#]+/?$"
+      date_selector: "time"
+      max_detail_fetches: 8
+
+  - id: deepseek_news
+    name: "DeepSeek News / Updates"
+    type: html
+    url: "https://api-docs.deepseek.com/zh-cn/updates/"
+    vendor: "DeepSeek"
+    tier: 0
+    max_items_per_run: 5
+    parser:
+      base_url: "https://api-docs.deepseek.com"
+      list_selector: "a[href^='/zh-cn/news/']"
+      link_regex: "^/zh-cn/news/[^/?#]+/?$"
+      max_detail_fetches: 5
+
+  - id: google_ai_blog
+    name: "Google AI Blog"
+    type: rss
+    url: "https://blog.google/technology/ai/rss/"
+    vendor: "Google"
+    tier: 0
+    max_items_per_run: 10
+
+  - id: google_deepmind_blog
+    name: "Google DeepMind News"
+    type: rss
+    url: "https://deepmind.google/blog/rss.xml"
+    vendor: "Google DeepMind"
+    tier: 0
+    max_items_per_run: 10
+
+  - id: minimax_news
+    name: "MiniMax News"
+    type: html
+    url: "https://www.minimax.io/news"
+    vendor: "MiniMax"
+    tier: 0
+    max_items_per_run: 8
+    parser:
+      base_url: "https://www.minimax.io"
+      list_selector: "a[href^='/news/']"
+      link_regex: "^/news/[^/?#]+/?$"
+      max_detail_fetches: 8
+
+  - id: xai_news
+    name: "xAI News"
+    type: html
+    url: "https://x.ai/news"
+    vendor: "xAI"
+    tier: 0
+    timeout_sec: 8
+    max_items_per_run: 8
+    parser:
+      base_url: "https://x.ai"
+      list_selector: "a[href^='/news/']"
+      link_regex: "^/news/[^/?#]+/?$"
+      max_detail_fetches: 8
+
+  - id: zai_docs
+    name: "Z.ai Release Notes"
+    type: html
+    url: "https://docs.z.ai/release-notes/new-released"
+    vendor: "Z.ai"
+    tier: 0
+    # 更新日志为单页多条目：每个 div.update 是一条发布记录（节点 id 即日期，标题/正文在 data-component-part 中）
+    enabled: true
+    max_items_per_run: 5
+    parser:
+      base_url: "https://docs.z.ai"
+      item_selector: "div.update"
+      item_title_selector: '[data-component-part="update-description"]'
+      item_content_selector: '[data-component-part="update-content"]'
+      max_detail_fetches: 5
+
+  - id: qwen_blog
+    name: "Qwen Blog"
+    type: rss
+    url: "https://qwenlm.github.io/blog/index.xml"
+    vendor: "Qwen"
+    tier: 0
+    max_items_per_run: 8
+
+  - id: meta_ai_blog
+    name: "Meta AI Blog"
+    type: html
+    url: "https://ai.meta.com/blog/"
+    vendor: "Meta"
+    tier: 1
+    tag_hint: "模型发布"
+    max_items_per_run: 5
+    # 官方 RSS 实测 XML 非良构，改为 HTML 列表 + 详情页解析
+    parser:
+      base_url: "https://ai.meta.com"
+      list_selector: "a[href*='/blog/']"
+      link_regex: "^/blog/[^/?#]+/?$"
+      content_selector: "article"
+      max_detail_fetches: 5
+
+  - id: mistral_news
+    name: "Mistral AI News"
+    type: html
+    url: "https://mistral.ai/news"
+    vendor: "Mistral"
+    tier: 1
+    tag_hint: "模型发布"
+    max_items_per_run: 5
+    parser:
+      base_url: "https://mistral.ai"
+      list_selector: "a[href*='/news/']"
+      link_regex: "^/news/[^/?#]+/?$"
+      content_selector: "article"
+      max_detail_fetches: 5
+
+  - id: kimi_blog
+    name: "Kimi Research Blog"
+    type: html
+    url: "https://www.kimi.com/blog/"
+    vendor: "Kimi"
+    tier: 1
+    tag_hint: "模型发布"
+    max_items_per_run: 5
+    # 列表卡片（div.menu-card）自带标题、日期与详情链接；正文短时由 S2.5 抓详情页补全
+    parser:
+      base_url: "https://www.kimi.com"
+      item_selector: "div.menu-card"
+      item_title_selector: "h2"
+      item_link_selector: "a[href]"
+      max_detail_fetches: 5
+
+  - id: kimi_news
+    name: "Kimi 资讯"
+    type: html
+    url: "https://www.kimi.com/news/"
+    vendor: "Kimi"
+    tier: 1
+    tag_hint: "产品更新"
+    max_items_per_run: 5
+    # 新闻卡片自带标题、摘要、日期与详情链接
+    parser:
+      base_url: "https://www.kimi.com"
+      item_selector: "div.menu-card"
+      item_title_selector: "h2"
+      item_link_selector: "a[href]"
+      max_detail_fetches: 5
+
+  - id: cohere_blog
+    name: "Cohere Blog"
+    type: html
+    url: "https://cohere.com/blog"
+    vendor: "Cohere"
+    tier: 1
+    tag_hint: "模型发布"
+    max_items_per_run: 5
+    # 列表页为静态 HTML；详情页正文在 article 中，发布时间在 JSON-LD（BlogPosting.datePublished）
+    parser:
+      base_url: "https://cohere.com"
+      list_selector: "a[href^='/blog/']"
+      link_regex: "^/blog/(?!(?:category|tag|page)/)[^/?#]+/?$"
+      content_selector: "article"
+      max_detail_fetches: 5
+
+  - id: seed_blog
+    name: "ByteDance Seed Blog"
+    type: json_api
+    url: "https://seed.bytedance.com/api/get_article_list_v2"
+    vendor: "ByteDance Seed"
+    tier: 1
+    tag_hint: "模型发布"
+    max_items_per_run: 5
+    # 字节 Seed 官网为 React 应用，列表走 JSON API；正文短，由 S2.5 抓详情页补全
+    options:
+      params: { article_type: 2, count: 20, order_desc: 1 }
+      items_path: "sub_article_list"
+      title_path: ["ArticleSubContentZh.Title", "ArticleSubContentEn.Title"]
+      content_path: ["ArticleSubContentZh.Abstract", "ArticleSubContentEn.Abstract"]
+      date_path: "ArticleMeta.PublishDate"
+      url_template: "https://seed.bytedance.com/zh/blog/{ArticleSubContentZh.TitleKey}"
+
+  - id: bfl_blog
+    name: "Black Forest Labs Blog"
+    type: html
+    url: "https://bfl.ai/blog"
+    vendor: "Black Forest Labs"
+    tier: 1
+    tag_hint: "模型发布"
+    max_items_per_run: 5
+    parser:
+      base_url: "https://bfl.ai"
+      list_selector: "a[href^='/blog/']"
+      link_regex: "^/blog/[^/?#]+/?$"
+      content_selector: "article"
+      max_detail_fetches: 5
+
+  - id: sakana_ai_blog
+    name: "Sakana AI Blog"
+    type: rss
+    url: "https://sakana.ai/feed.xml"
+    vendor: "Sakana AI"
+    tier: 1
+    tag_hint: "模型发布"
+    max_items_per_run: 5
+
+  - id: stepfun_news
+    name: "阶跃星辰 StepFun News"
+    type: stepfun
+    url: "https://www.stepfun.com/news"
+    vendor: "StepFun"
+    tier: 1
+    tag_hint: "模型发布"
+    max_items_per_run: 5
+    # 官网 SPA，新闻数据内联在前端 index-*.js bundle 中
+
+  - id: ai21_blog
+    name: "AI21 Labs Blog"
+    type: html
+    url: "https://www.ai21.com/blog"
+    vendor: "AI21 Labs"
+    tier: 1
+    tag_hint: "模型发布"
+    max_items_per_run: 5
+    parser:
+      base_url: "https://www.ai21.com"
+      list_selector: "a[href*='/blog/']"
+      link_regex: "^/blog/(?!(?:category|page)/)[^/?#]+/?$"
+      content_selector: "article"
+      max_detail_fetches: 5
+
+  - id: lgresearch_blog
+    name: "LG AI Research Blog"
+    type: json_api
+    url: "https://www.lgresearch.ai/api/board/blog/list"
+    vendor: "LG AI Research"
+    tier: 1
+    tag_hint: "模型发布"
+    max_items_per_run: 5
+    options:
+      params:
+        pg: 1
+        pgSz: 10
+        schExpsYn: "Y"
+        schLangTp: "en"
+        schExpsYmd: "{today_seoul}"
+        schCatgCd: "BAAACC"
+        sordFld: "sort"
+        sordMetd: "ASC"
+      items_path: "data.list"
+      title_path: "ttl"
+      content_path: "cont"
+      date_path: "rgstYmd"
+      id_path: "seq"
+      url_template: "https://www.lgresearch.ai/blog/view?seq={seq}"
+
+  - id: thinkingmachines_blog
+    name: "Thinking Machines Lab · Connectionism"
+    type: html
+    url: "https://thinkingmachines.ai/blog/"
+    vendor: "Thinking Machines Lab"
+    tier: 1
+    tag_hint: "技术观点"
+    max_items_per_run: 5
+    parser:
+      base_url: "https://thinkingmachines.ai"
+      list_selector: "main a[href^='/blog/']"
+      link_regex: "^/blog/[^/?#]+/?$"
+      content_selector: "article"
+      max_detail_fetches: 5
+
+  - id: thinkingmachines_news
+    name: "Thinking Machines Lab · News"
+    type: html
+    url: "https://thinkingmachines.ai/news/"
+    vendor: "Thinking Machines Lab"
+    tier: 1
+    tag_hint: "模型发布"
+    max_items_per_run: 5
+    parser:
+      base_url: "https://thinkingmachines.ai"
+      list_selector: "main a[href^='/news/']"
+      link_regex: "^/news/[^/?#]+/?$"
+      content_selector: "article"
+      max_detail_fetches: 5
+
+  - id: cognition_blog
+    name: "Cognition Blog"
+    type: html
+    url: "https://cognition.ai/blog"
+    vendor: "Cognition"
+    tier: 1
+    tag_hint: "产品更新"
+    max_items_per_run: 5
+    parser:
+      base_url: "https://cognition.ai"
+      list_selector: "a[href^='/blog/']"
+      link_regex: "^/blog/[^/?#]+/?$"
+      date_selector: "time"
+      content_selector: "article"
+      max_detail_fetches: 5
+
+  - id: kyutai_blog
+    name: "Kyutai Blog"
+    type: html
+    url: "https://kyutai.org/blog/"
+    vendor: "Kyutai"
+    tier: 1
+    tag_hint: "模型发布"
+    max_items_per_run: 5
+    # 列表卡片自带标题、日期与摘要；详情页正文由客户端动态渲染，故直接从卡片抽取
+    parser:
+      base_url: "https://kyutai.org"
+      item_selector: "li[class*='aspect-square']"
+      item_title_selector: "span[class*='font-semibold']"
+      item_link_selector: "a[href]"
+      max_detail_fetches: 5
+
+  - id: tencent_hunyuan
+    name: "腾讯混元 Tencent Hunyuan"
+    type: json_api
+    url: "https://api.hunyuan.tencent.com/api/blog/publicList"
+    vendor: "Tencent Hunyuan"
+    tier: 1
+    tag_hint: "模型发布"
+    max_items_per_run: 5
+    options:
+      method: POST
+      body: {}
+      headers:
+        Origin: "https://hunyuan.tencent.com"
+        Referer: "https://hunyuan.tencent.com/"
+      items_path: "data.list"
+      title_path: "title"
+      content_path: "content"
+      date_path: "displayPublishTime"
+      author_path: "author"
+      url_template: "https://hunyuan.tencent.com/research/{customUrl}"
+
+  - id: typesafe_blog
+    name: "TypeSafe AI Blog (JEV)"
+    type: html
+    url: "https://typesafe.ai/blog"
+    vendor: "TypeSafe AI"
+    tier: 1
+    tag_hint: "模型发布"
+    max_items_per_run: 5
+    parser:
+      base_url: "https://typesafe.ai"
+      list_selector: "a[href*='/blog/']"
+      link_regex: "^/blog/[^/?#]+/?$"
+      date_selector: '[data-framer-name="Published date"]'
+      content_selector: '[data-framer-name="Main"]'
+      max_detail_fetches: 5
+
+  - id: xiaomi_mimo
+    name: "小米 MiMo (Xiaomi MiMo)"
+    type: html
+    url: "https://mimo.mi.com/docs/zh-CN/updates/model"
+    vendor: "Xiaomi MiMo"
+    tier: 1
+    tag_hint: "模型发布"
+    max_items_per_run: 5
+    # 文档更新页为单页多条目：h2.mdx-h2 为每一条发布记录，正文到下一个 h2 之前
+    parser:
+      base_url: "https://mimo.mi.com"
+      item_selector: "h2.mdx-h2"
+      item_section_mode: true
+      max_detail_fetches: 5
+
+  # ---------------- 大模型服务平台（2026-12-29 新增，T1） ----------------
+  - id: openrouter_blog
+    name: "OpenRouter Blog (Announcements)"
+    type: rss
+    url: "https://openrouter.ai/blog/feed.xml"
+    vendor: "OpenRouter"
+    tier: 1
+    tag_hint: "产品更新"
+    max_items_per_run: 5
+    filter:
+      # 只保留官方公告（announcements），过滤教程/SEO 类 tutorials/insights 文章
+      include_link_regex: "/blog/announcements/"
+
+  - id: bailian_release_notes
+    name: "阿里云百炼 · 模型平台功能更新"
+    type: html
+    url: "https://help.aliyun.com/zh/model-studio/model-release-notes"
+    vendor: "Alibaba Cloud Bailian"
+    tier: 1
+    tag_hint: "产品更新"
+    max_items_per_run: 5
+    # 单页多条目：div.rkb-update（id=release-YYYY-MM-DD）含日期、h4 标题与 .rkb-update-body 正文
+    parser:
+      base_url: "https://help.aliyun.com"
+      item_selector: "div.rkb-update"
+      item_title_selector: "h4"
+      item_content_selector: ".rkb-update-body"
+      max_detail_fetches: 5
+
+  - id: bailian_agent_release_notes
+    name: "阿里云百炼 · Agent 平台功能更新"
+    type: html
+    url: "https://help.aliyun.com/zh/model-studio/application-release-notes"
+    vendor: "Alibaba Cloud Bailian"
+    tier: 1
+    tag_hint: "产品更新"
+    max_items_per_run: 5
+    # 单页多条目：与模型平台功能更新同结构，更新频率更高（Agent/Managed Agent/知识库等）
+    parser:
+      base_url: "https://help.aliyun.com"
+      item_selector: "div.rkb-update"
+      item_title_selector: "h4"
+      item_content_selector: ".rkb-update-body"
+      max_detail_fetches: 5
+
+  - id: siliconflow_release_notes
+    name: "SiliconFlow 硅基流动 · 更新公告"
+    type: html
+    url: "https://docs.siliconflow.cn/docs/release-notes/overview"
+    vendor: "SiliconFlow"
+    tier: 1
+    tag_hint: "产品更新"
+    max_items_per_run: 5
+    # 单页多条目：article .prose 下 div.flex.gap-4（日期 2026.12.10 + h3 标题 + 正文）
+    parser:
+      base_url: "https://docs.siliconflow.cn"
+      item_selector: "article .prose > div.flex.gap-4"
+      item_title_selector: "h3"
+      max_detail_fetches: 5
+
+  - id: modelscope_releases
+    name: "ModelScope SDK Releases"
+    type: rss
+    url: "https://github.com/modelscope/modelscope/releases.atom"
+    vendor: "ModelScope"
+    tier: 2
+    tag_hint: "开源项目"
+    max_items_per_run: 2
+    filter:
+      # 只保留正式版本 vX.Y.Z
+      include_title_regex: '^v\d+\.\d+\.\d+$'
+      min_content_chars: 200
+
+  - id: ms_swift_releases
+    name: "ms-swift Releases (ModelScope)"
+    type: rss
+    url: "https://github.com/modelscope/ms-swift/releases.atom"
+    vendor: "ModelScope"
+    tier: 2
+    tag_hint: "开源项目"
+    max_items_per_run: 2
+    filter:
+      # 只保留正式版本 vX.Y.Z（Release Notes 含新模型 Day-0 支持清单）
+      include_title_regex: '^v\d+\.\d+\.\d+$'
+      min_content_chars: 500
+
+  # ---------------- AI 工具 / 产品更新（T1 / T2） ----------------
+  - id: cursor_changelog
+    name: "Cursor Changelog"
+    type: html
+    url: "https://cursor.com/changelog"
+    vendor: "Cursor"
+    tier: 1
+    tag_hint: "产品更新"
+    max_items_per_run: 5
+    parser:
+      base_url: "https://cursor.com"
+      list_selector: "article a[href^='/changelog/']"
+      link_regex: "^/changelog/[^/?#]+/?$"
+      date_selector: "time[datetime]"
+      content_selector: "article"
+      max_detail_fetches: 5
+
+  - id: ollama_blog
+    name: "Ollama Blog"
+    type: html
+    url: "https://ollama.com/blog"
+    vendor: "Ollama"
+    tier: 1
+    tag_hint: "模型发布"
+    max_items_per_run: 5
+    parser:
+      base_url: "https://ollama.com"
+      list_selector: "a[href^='/blog/']"
+      link_regex: "^/blog/[^/?#]+/?$"
+      content_selector: "article"
+      max_detail_fetches: 5
+
+  - id: copilot_changelog
+    name: "GitHub Copilot Changelog"
+    type: rss
+    url: "https://github.blog/changelog/label/copilot/feed/"
+    vendor: "GitHub"
+    tier: 2
+    tag_hint: "产品更新"
+    max_items_per_run: 8
+
+  - id: github_ai_ml
+    name: "GitHub Blog · AI & ML"
+    type: rss
+    url: "https://github.blog/ai-and-ml/feed/"
+    vendor: "GitHub"
+    tier: 1
+    tag_hint: "技术观点"
+    max_items_per_run: 6
+
+  - id: huggingface_blog
+    name: "Hugging Face Blog"
+    type: rss
+    url: "https://huggingface.co/blog/feed.xml"
+    vendor: "Hugging Face"
+    tier: 1
+    tag_hint: "开源项目"
+    max_items_per_run: 6
+
+  - id: producthunt_ai
+    name: "Product Hunt · AI"
+    type: rss
+    url: "https://www.producthunt.com/feed?category=artificial-intelligence"
+    vendor: "Product Hunt"
+    tier: 1
+    tag_hint: "产品更新"
+    max_items_per_run: 20
+    options:
+      score_boost: 8      # 新产品榜单在 100 分制下额外 +8 分，避免被新鲜度/互动权重误杀
+      cutoff_lookback_min: 2880   # PH feed 按榜单刷新，条目可能晚于发布时间出现；回看 48 小时（与新鲜度衰减窗口一致），seen_ids 去重
+
+  - id: claude_code_releases
+    name: "Claude Code Releases"
+    type: rss
+    url: "https://github.com/anthropics/claude-code/releases.atom"
+    vendor: "Anthropic"
+    tier: 1
+    tag_hint: "产品更新"
+    max_items_per_run: 3
+    filter:
+      # 只保留有实质更新日志的版本，过滤 "Bug fixes and reliability improvements" 这类纯版本号条目
+      min_content_chars: 500
+
+  - id: vercel_changelog
+    name: "Vercel Changelog"
+    type: rss
+    url: "https://vercel.com/atom"
+    vendor: "Vercel"
+    tier: 2
+    tag_hint: "产品更新"
+    max_items_per_run: 12
+
+  - id: codex_changelog
+    name: "Codex Changelog (ChatGPT & Codex)"
+    type: html
+    url: "https://developers.openai.com/codex/changelog"
+    vendor: "OpenAI"
+    tier: 1
+    tag_hint: "产品更新"
+    max_items_per_run: 5
+    # 官方 changelog 页面（本机 403，Actions 可访问）：li[id][data-products*=codex] 内含日期、h3 标题与 article 正文
+    parser:
+      base_url: "https://developers.openai.com"
+      item_selector: "li[id][data-products*='codex']"
+      item_title_selector: "h3"
+      item_content_selector: "article"
+      max_detail_fetches: 5
+
+  - id: codex_releases
+    name: "OpenAI Codex Releases"
+    type: rss
+    url: "https://github.com/openai/codex/releases.atom"
+    vendor: "OpenAI"
+    tier: 1
+    tag_hint: "产品更新"
+    max_items_per_run: 5
+    filter:
+      # 仓库每天推送大量 alpha 版本（正文仅一行版本号），只保留有完整 Release Notes 的稳定版
+      min_content_chars: 500
+      exclude_title_regex: "alpha|beta|rc|preview"
+
+  - id: opencode_changelog
+    name: "OpenCode Changelog"
+    type: html
+    url: "https://opencode.ai/changelog"
+    vendor: "OpenCode"
+    tier: 1
+    tag_hint: "产品更新"
+    max_items_per_run: 5
+    # 更新日志为单页多条目：li[id=v2.6.x] 内含 time[datetime]、h2 标题与 /changelog/<version> 链接
+    parser:
+      base_url: "https://opencode.ai"
+      item_selector: "li[id]"
+      item_title_selector: "h2"
+      item_link_selector: "a[href^='/changelog/']"
+      max_detail_fetches: 5
+
+  - id: pi_changelog
+    name: "Pi Coding Agent Changelog"
+    type: rss
+    url: "https://pi.dev/changelog.xml"
+    vendor: "Pi"
+    tier: 1
+    tag_hint: "产品更新"
+    max_items_per_run: 5
+
+  - id: antigravity_changelog
+    name: "Google Antigravity Changelog"
+    type: html
+    url: "https://antigravity.google/docs/changelog"
+    vendor: "Google Antigravity"
+    tier: 1
+    tag_hint: "产品更新"
+    max_items_per_run: 5
+    # 单页多条目：App 面板 #panel-hub 下 article.release-entry；日期在 time 文本，版本链接到 /releases
+    parser:
+      base_url: "https://antigravity.google"
+      item_selector: "#panel-hub article.release-entry"
+      item_title_selector: ".rn-headline"
+      item_content_selector: ".rn-card"
+      item_link_selector: ".rn-version-tag"
+      max_detail_fetches: 5
+
+  - id: antigravity_cli_releases
+    name: "Antigravity CLI Releases"
+    type: rss
+    url: "https://github.com/google-antigravity/antigravity-cli/releases.atom"
+    vendor: "Google Antigravity"
+    tier: 1
+    tag_hint: "产品更新"
+    max_items_per_run: 2
+    filter:
+      include_title_regex: '^\d+\.\d+\.\d+$'
+      exclude_title_regex: 'alpha|beta|rc|preview'
+      min_content_chars: 500
+
+  - id: grok_build_changelog
+    name: "Grok Build Changelog (Terminal UI)"
+    type: html
+    url: "https://grok.com/product/build/changelog"
+    vendor: "Grok Build"
+    tier: 1
+    tag_hint: "产品更新"
+    max_items_per_run: 5
+    # 单页多条目：Terminal UI 面板下 article[id=vX.Y.Z]，time[datetime] 日期 + h3 标题 + ul 更新内容
+    parser:
+      base_url: "https://grok.com"
+      item_selector: 'div[role="tabpanel"][aria-label="Terminal UI"] article'
+      item_title_selector: "h3"
+      item_content_selector: "ul"
+      max_detail_fetches: 5
+
+  - id: grok_build_desktop_changelog
+    name: "Grok Build Desktop Changelog"
+    type: html
+    url: "https://grok.com/product/build/changelog"
+    vendor: "Grok Build"
+    tier: 1
+    tag_hint: "产品更新"
+    max_items_per_run: 3
+    # 同一页面的 Desktop 面板（原 Cursor 桌面端已更名为 Grok Build Desktop）
+    parser:
+      base_url: "https://grok.com"
+      item_selector: 'div[role="tabpanel"][aria-label="Desktop"] article'
+      item_title_selector: "h3"
+      item_content_selector: "ul"
+      max_detail_fetches: 3
+
+  - id: gemini_cli_releases
+    name: "Gemini CLI Releases"
+    type: rss
+    url: "https://github.com/google-gemini/gemini-cli/releases.atom"
+    vendor: "Google"
+    tier: 1
+    tag_hint: "产品更新"
+    max_items_per_run: 2
+    filter:
+      # 仓库每天有 nightly/preview，只保留正式版 Release
+      exclude_title_regex: 'nightly|preview|alpha|beta|rc'
+      min_content_chars: 300
+
+  - id: chatgpt_release_notes
+    name: "ChatGPT Release Notes"
+    type: html
+    url: "https://help.openai.com/en/articles/6825453-chatgpt-release-notes"
+    vendor: "OpenAI"
+    tier: 1
+    tag_hint: "产品更新"
+    max_items_per_run: 5
+    # 单页多条目 + 标题分节：h1 为日期、h2 为条目标题，正文到下一个 h1 之前（含桌面端/网页端更新）
+    parser:
+      base_url: "https://help.openai.com"
+      item_selector: ".prose.article-content h1"
+      item_section_mode: true
+      item_title_selector: "h2"
+      max_detail_fetches: 5
+
+  - id: t3code_releases
+    name: "T3 Code Releases"
+    type: github_releases
+    # 每天 3-4 个 nightly 会把 Releases Atom 前 10 条占满，改用 latest 接口只取最新稳定版
+    url: "https://api.github.com/repos/pingdotgg/t3code/releases/latest"
+    vendor: "T3 Code"
+    tier: 1
+    tag_hint: "产品更新"
+    max_items_per_run: 1
+    filter:
+      exclude_title_regex: 'nightly|beta|alpha|rc|preview|android|ios'
+      min_content_chars: 500
+
+  - id: orca_releases
+    name: "Orca Releases"
+    type: rss
+    url: "https://github.com/stablyai/orca/releases.atom"
+    vendor: "Orca"
+    tier: 1
+    tag_hint: "产品更新"
+    max_items_per_run: 2
+    filter:
+      # 过滤 mobile/ios/android 子包 tag，只保留桌面端正式版本 vX.Y.Z
+      include_title_regex: '^v\d+\.\d+\.\d+$'
+      min_content_chars: 500
+
+  - id: ccswitch_releases
+    name: "CC Switch Releases"
+    type: rss
+    url: "https://github.com/farion1231/cc-switch/releases.atom"
+    vendor: "CC Switch"
+    tier: 1
+    tag_hint: "产品更新"
+    max_items_per_run: 2
+    filter:
+      include_title_regex: '^CC Switch v\d+\.\d+\.\d+$'
+      min_content_chars: 200
+
+  - id: magpie_releases
+    name: "Magpie Releases"
+    type: rss
+    url: "https://github.com/yetone/magpie/releases.atom"
+    vendor: "Magpie"
+    tier: 1
+    tag_hint: "产品更新"
+    fetch_interval_min: 1440     # 发版极频繁（每天数十个 patch），降为每天采样最新 1 条
+    max_items_per_run: 1
+    filter:
+      min_content_chars: 100
+  # ---------------- 高质量 AI 媒体 / 独立博客（T1 / T2） ----------------
+  - id: simonwillison
+    name: "Simon Willison's Weblog"
+    type: rss
+    url: "https://simonwillison.net/atom/everything/"
+    vendor: "Simon Willison"
+    identity: "Simon Willison，Django 联合创始人、开源开发者，Datasette 作者"
+    tier: 1
+    tag_hint: "技术观点"
+    max_items_per_run: 8
+
+  - id: latent_space
+    name: "Latent Space"
+    type: rss
+    url: "https://www.latent.space/feed"
+    vendor: "Latent Space"
+    identity: "Latent Space：swyx 与 Alessio Fanelli 主理的 AI 工程播客"
+    tier: 1
+    tag_hint: "技术观点"
+    max_items_per_run: 6
+
+  - id: oneusefulthing
+    name: "One Useful Thing (Ethan Mollick)"
+    type: rss
+    url: "https://www.oneusefulthing.org/feed"
+    vendor: "One Useful Thing"
+    identity: "Ethan Mollick，沃顿商学院教授，研究 AI 与工作/教育"
+    tier: 1
+    tag_hint: "技术观点"
+    max_items_per_run: 5
+
+  - id: interconnects
+    name: "Interconnects (Nathan Lambert)"
+    type: rss
+    url: "https://www.interconnects.ai/feed"
+    vendor: "Interconnects"
+    identity: "Nathan Lambert，AI2 研究员，RLHF 与开源模型研究者"
+    tier: 1
+    tag_hint: "技术观点"
+    max_items_per_run: 5
+
+  - id: import_ai
+    name: "Import AI (Jack Clark)"
+    type: rss
+    url: "https://importai.substack.com/feed"
+    vendor: "Import AI"
+    identity: "Jack Clark，Anthropic 联合创始人，Import AI 作者"
+    tier: 1
+    tag_hint: "技术观点"
+    max_items_per_run: 5
+    # Substack 对 GitHub Actions 出口 IP 返回 Cloudflare 5 秒盾（curl_cffi/无头浏览器均 403），
+    # 先停用；换用代理出口或 Substack 放行后可改为 enabled: true
+    enabled: false
+
+  - id: ahead_of_ai
+    name: "Ahead of AI (Sebastian Raschka)"
+    type: rss
+    url: "https://magazine.sebastianraschka.com/feed"
+    vendor: "Ahead of AI"
+    identity: "Sebastian Raschka，机器学习研究者、LLM 教育者"
+    tier: 1
+    tag_hint: "技术观点"
+    max_items_per_run: 5
+
+  - id: techcrunch_ai
+    name: "TechCrunch AI"
+    type: rss
+    url: "https://techcrunch.com/category/artificial-intelligence/feed/"
+    vendor: "TechCrunch"
+    tier: 2
+    tag_hint: "行业动态"
+    max_items_per_run: 10
+
+  - id: verge_ai
+    name: "The Verge AI"
+    type: rss
+    url: "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml"
+    vendor: "The Verge"
+    tier: 2
+    tag_hint: "行业动态"
+    max_items_per_run: 8
+
+  - id: mittr_ai
+    name: "MIT Technology Review · AI"
+    type: rss
+    url: "https://www.technologyreview.com/topic/artificial-intelligence/feed/"
+    vendor: "MIT Technology Review"
+    tier: 2
+    tag_hint: "技术观点"
+    max_items_per_run: 6
+
+  # ---------------- 高频 AI 媒体 / 官方工程博客（2026-12-25 新增） ----------------
+  - id: siliconangle_ai
+    name: "SiliconANGLE AI"
+    type: rss
+    url: "https://siliconangle.com/category/ai/feed/"
+    vendor: "SiliconANGLE"
+    tier: 2
+    tag_hint: "行业动态"
+    max_items_per_run: 8
+    filter:
+      # 过滤站标、相关推荐缩略图与广告横幅，只保留文章主图/正文图
+      exclude_image_regex: 'SA-web-logo|cube365-prod|ad_banner'
+
+  - id: aws_ml_blog
+    name: "AWS Machine Learning Blog"
+    type: rss
+    url: "https://aws.amazon.com/blogs/machine-learning/feed/"
+    vendor: "AWS"
+    tier: 2
+    tag_hint: "技术观点"
+    max_items_per_run: 6
+    filter:
+      # 过滤 AWS Quick 等非 AI 产品运营文章，保留模型、Agent、Bedrock 等技术内容
+      include_title_regex: '\b(AI|agent|agents|agentic|LLM|model|models|Bedrock|SageMaker|Claude|Nova|RAG|guardrail|inference|training|generative|GenAI|MCP|multimodal|reasoning|evaluation|fine-tun|vector|embedding|prompt|ML)\b'
+
+  - id: infoq_ai
+    name: "InfoQ AI/ML"
+    type: rss
+    url: "https://feed.infoq.com/ai-ml-data-eng/"
+    vendor: "InfoQ"
+    tier: 2
+    tag_hint: "技术观点"
+    max_items_per_run: 4
+    filter:
+      # 过滤社交卡片、站内推荐缩略图、播客小图与报告广告图
+      exclude_image_regex: 'generatedCard|twitterCard|thumbnail-|imgopt\.infoq\.com|smallimage|infoq-trends-report|small-logo'
+
+  - id: databricks_blog
+    name: "Databricks Blog"
+    type: rss
+    url: "https://www.databricks.com/feed"
+    vendor: "Databricks"
+    tier: 2
+    tag_hint: "技术观点"
+    max_items_per_run: 4
+    filter:
+      include_title_regex: '\b(AI|agent|agents|agentic|LLM|model|models|GenAI|RAG|inference|vector|embedding|ML|Mosaic|fine-tun|evaluation|reasoning|intelligence)\b'
+
+  - id: tldr_ai
+    name: "TLDR AI"
+    type: rss
+    url: "https://tldr.tech/api/rss/ai"
+    vendor: "TLDR AI"
+    tier: 2
+    tag_hint: "行业动态"
+    max_items_per_run: 3
+    options:
+      # 每日摘要邮件里的图片多为分享图/赞助商图，与单条话题无关，不抓取配图
+      extract_images: false
+
+  - id: cloudflare_ai
+    name: "Cloudflare AI Blog"
+    type: rss
+    url: "https://blog.cloudflare.com/tag/ai/rss/"
+    vendor: "Cloudflare"
+    tier: 1
+    tag_hint: "技术观点"
+    max_items_per_run: 3
+
+  - id: amazon_science
+    name: "Amazon Science"
+    type: rss
+    url: "https://www.amazon.science/index.rss"
+    vendor: "Amazon Science"
+    tier: 2
+    tag_hint: "技术观点"
+    max_items_per_run: 4
+    filter:
+      include_title_regex: '\b(AI|ML|machine learning|LLM|model|models|neural|agent|inference|training|language|speech|vision|robotics|reasoning|benchmark|dataset|transformer|generative|agentic|multimodal)\b'
+
+  # ---------------- 视觉 / 语音 / 小模型 / 行业应用（T1 / T2） ----------------
+  # 覆盖大模型之外的典型 AI 方向：传统 CV（检测/分割/OCR/姿态/工业质检/医疗影像）、
+  # 语音识别、端侧小模型、机器人、时间序列与表格小模型；均做标题/正文过滤控制噪音
+
+  - id: ultralytics_blog
+    name: "Ultralytics Blog (YOLO)"
+    type: rss
+    url: "https://www.ultralytics.com/blog/rss.xml"
+    vendor: "Ultralytics"
+    tier: 1
+    tag_hint: "模型发布"
+    max_items_per_run: 4
+    filter:
+      # 过滤许可条款/协议对比等 SEO 类文章，只保留模型、部署与行业落地内容
+      exclude_title_regex: '\b(licens|OEM|integrator|RTSP|RTMP|protocol)\b'
+
+  - id: roboflow_blog
+    name: "Roboflow Blog"
+    type: rss
+    url: "https://blog.roboflow.com/rss/"
+    vendor: "Roboflow"
+    tier: 1
+    tag_hint: "技术观点"
+    max_items_per_run: 3
+    filter:
+      # 只保留视觉模型/检测分割/端侧部署/行业案例相关文章，过滤产品操作与 API 教程
+      include_title_regex: '\b(SAM|YOLO|RF-DETR|DINO|Florence|vision|model|models|detect|detection|segment|segmentation|OCR|depth|pose|LiDAR|inspection|redact|count|measure|benchmark|edge|Jetson|Raspberry Pi|deploy|deployment|fine-tun|dataset)\b'
+
+  - id: paddleocr_releases
+    name: "PaddleOCR Releases"
+    type: rss
+    url: "https://github.com/PaddlePaddle/PaddleOCR/releases.atom"
+    vendor: "PaddlePaddle"
+    tier: 1
+    tag_hint: "开源项目"
+    max_items_per_run: 3
+    filter:
+      include_title_regex: '^v\d+\.\d+\.\d+$'
+      min_content_chars: 500
+
+  - id: mediapipe_releases
+    name: "MediaPipe Releases"
+    type: rss
+    url: "https://github.com/google-ai-edge/mediapipe/releases.atom"
+    vendor: "Google"
+    tier: 2
+    tag_hint: "开源项目"
+    max_items_per_run: 3
+    filter:
+      min_content_chars: 500
+      exclude_title_regex: 'rc|alpha|beta|preview'
+
+  - id: anomalib_releases
+    name: "Anomalib Releases"
+    type: rss
+    url: "https://github.com/open-edge-platform/anomalib/releases.atom"
+    vendor: "Intel OpenVINO"
+    tier: 2
+    tag_hint: "开源项目"
+    max_items_per_run: 3
+    filter:
+      min_content_chars: 1000
+      exclude_title_regex: 'rc|alpha|beta|preview'
+
+  - id: docling_releases
+    name: "Docling Releases"
+    type: rss
+    url: "https://github.com/docling-project/docling/releases.atom"
+    vendor: "IBM"
+    tier: 2
+    tag_hint: "开源项目"
+    max_items_per_run: 2
+    filter:
+      # 只保留 x.y.0 的正式版本，过滤每日补丁版本
+      exclude_title_regex: '^v?\d+\.\d+\.[1-9]\d*$|rc|alpha|beta|preview'
+      min_content_chars: 600
+
+  - id: mineru_releases
+    name: "MinerU Releases"
+    type: rss
+    url: "https://github.com/opendatalab/MinerU/releases.atom"
+    vendor: "OpenDataLab"
+    tier: 2
+    tag_hint: "开源项目"
+    max_items_per_run: 2
+    filter:
+      # 只保留 x.y.0 的正式版本，过滤每日补丁版本
+      exclude_title_regex: '^MinerU \d+\.\d+\.[1-9]\d*$|rc|alpha|beta|preview'
+      min_content_chars: 600
+
+  - id: monai_releases
+    name: "MONAI Releases"
+    type: rss
+    url: "https://github.com/Project-MONAI/MONAI/releases.atom"
+    vendor: "Project MONAI"
+    tier: 2
+    tag_hint: "开源项目"
+    max_items_per_run: 2
+    filter:
+      exclude_title_regex: 'rc|alpha|beta|preview'
+      min_content_chars: 500
+
+  - id: funasr_releases
+    name: "FunASR Releases"
+    type: rss
+    url: "https://github.com/modelscope/FunASR/releases.atom"
+    vendor: "Alibaba ModelScope"
+    tier: 2
+    tag_hint: "开源项目"
+    max_items_per_run: 2
+    filter:
+      # 只保留主版本线 vX.Y.Z，过滤 ONNX/Torch runtime 子包与补丁噪音
+      include_title_regex: '^v\d+\.\d+\.\d+$'
+      min_content_chars: 1000
+      exclude_title_regex: 'rc|alpha|beta|preview'
+
+  - id: whispercpp_releases
+    name: "whisper.cpp Releases"
+    type: rss
+    url: "https://github.com/ggml-org/whisper.cpp/releases.atom"
+    vendor: "ggml"
+    tier: 2
+    tag_hint: "开源项目"
+    max_items_per_run: 2
+    filter:
+      # 只保留正式版本，过滤每日构建号
+      include_title_regex: '^v\d+\.\d+\.\d+$'
+      min_content_chars: 500
+
+  - id: ai2_blog
+    name: "Ai2 Blog (Molmo / OLMo)"
+    type: rss
+    url: "https://allenai.org/rss.xml"
+    vendor: "Ai2"
+    tier: 1
+    tag_hint: "模型发布"
+    max_items_per_run: 4
+
+  - id: liquid_ai_blog
+    name: "Liquid AI Blog (LFM)"
+    type: html
+    url: "https://www.liquid.ai/blog"
+    vendor: "Liquid AI"
+    tier: 1
+    tag_hint: "模型发布"
+    max_items_per_run: 4
+    parser:
+      base_url: "https://www.liquid.ai"
+      list_selector: "a[href^='/blog/']"
+      link_regex: "^/blog/[^/?#]+/?$"
+      title_selector: "h1"
+      content_selector: "article"
+      max_detail_fetches: 4
+
+  - id: microsoft_research_blog
+    name: "Microsoft Research Blog"
+    type: rss
+    url: "https://www.microsoft.com/en-us/research/blog/feed/"
+    vendor: "Microsoft Research"
+    tier: 2
+    tag_hint: "研究论文"
+    max_items_per_run: 3
+    filter:
+      # 该博客覆盖面很广，只保留小模型/端侧/视觉/语音/高效推理相关研究
+      include_title_regex: '\b(phi|bitnet|bit-?net|t-?mac|small (?:language )?model|slm|on-device|edge (?:ai|model)|distill|quantiz|multimodal|vision|vlm|speech|audio|asr|tts)\b'
+
+  - id: apple_ml_research
+    name: "Apple Machine Learning Research"
+    type: rss
+    url: "https://machinelearning.apple.com/rss.xml"
+    vendor: "Apple"
+    tier: 2
+    tag_hint: "研究论文"
+    max_items_per_run: 3
+    filter:
+      # 只保留端侧/视觉/语音/小模型/高效推理相关论文
+      include_title_regex: '\b(fastvlm|on-device|vision|image|video|photo|speech|audio|asr|tts|vlm|small|efficient|quantiz|distill|mlx|core ml)\b'
+
+  - id: nvidia_dev_blog
+    name: "NVIDIA Technical Blog"
+    type: rss
+    url: "https://developer.nvidia.com/blog/feed/"
+    vendor: "NVIDIA"
+    tier: 2
+    tag_hint: "产品更新"
+    max_items_per_run: 3
+    filter:
+      # 只保留 Nemotron 小模型、Jetson 端侧、视觉/语音与机器人相关技术文章
+      include_title_regex: '\b(nemotron|jetson|tensorrt|deepstream|isaac|groot|yolo|vision|vlm|ocr|segmentation|detection|speech|asr|tts|whisper|edge|on-device|small language|multimodal|robot)\b'
+
+  - id: openbmb_news
+    name: "OpenBMB News (MiniCPM)"
+    type: html
+    url: "https://www.openbmb.cn/news"
+    vendor: "OpenBMB"
+    tier: 1
+    tag_hint: "模型发布"
+    max_items_per_run: 4
+    parser:
+      base_url: "https://www.openbmb.cn"
+      list_selector: "a[href^='/blog/']"
+      link_regex: "^/blog/[^/?#]+/?$"
+      title_selector: "h1"
+      content_selector: "article"
+      keep_noscript: true
+      max_detail_fetches: 4
+
+  - id: lerobot_releases
+    name: "LeRobot Releases"
+    type: rss
+    url: "https://github.com/huggingface/lerobot/releases.atom"
+    vendor: "Hugging Face"
+    tier: 2
+    tag_hint: "开源项目"
+    max_items_per_run: 2
+    filter:
+      min_content_chars: 1000
+      exclude_title_regex: 'rc|alpha|beta|preview'
+
+  - id: nixtla_blog
+    name: "Nixtla Blog (Time Series)"
+    type: html
+    url: "https://www.nixtla.io/blog"
+    vendor: "Nixtla"
+    tier: 2
+    tag_hint: "技术观点"
+    max_items_per_run: 3
+    parser:
+      base_url: "https://www.nixtla.io"
+      list_selector: "a[href^='/blog/']"
+      link_regex: "^/blog/[^/?#]+/?$"
+      content_selector: "article"
+      max_detail_fetches: 3
+
+  - id: tabpfn_releases
+    name: "TabPFN Releases"
+    type: rss
+    url: "https://github.com/priorlabs/tabpfn/releases.atom"
+    vendor: "Prior Labs"
+    tier: 2
+    tag_hint: "开源项目"
+    max_items_per_run: 3
+    filter:
+      # 过滤自动生成的 benchmark 结果 release，只保留正式版本
+      include_title_regex: '^v\d+\.\d+\.\d+$'
+      min_content_chars: 500
+
+  # ---------------- 机器学习 / 深度学习框架与工具（2026-12-24 新增） ----------------
+  - id: ollama_releases
+    name: "Ollama Releases"
+    type: rss
+    url: "https://github.com/ollama/ollama/releases.atom"
+    vendor: "Ollama"
+    tier: 1
+    tag_hint: "产品更新"
+    max_items_per_run: 3
+    filter:
+      include_title_regex: '^v\d+\.\d+\.\d+$'
+      exclude_link_regex: '(rc|alpha|beta|dev|nightly|preview)\d*$'
+      min_content_chars: 150
+
+  - id: llamacpp_releases
+    name: "llama.cpp Releases"
+    type: github_releases
+    # 每日构建 b#### 发布过于频繁且标记为 prerelease；用 GitHub latest 接口只取最新正式版（vX.Y）
+    url: "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest"
+    vendor: "ggml"
+    tier: 1
+    tag_hint: "开源项目"
+    max_items_per_run: 1
+    filter:
+      include_title_regex: '^v\d+\.\d+'
+      min_content_chars: 500
+
+  - id: tensorflow_blog
+    name: "TensorFlow Blog"
+    type: rss
+    url: "https://blog.tensorflow.org/feeds/posts/default?alt=rss"
+    vendor: "TensorFlow"
+    tier: 1
+    tag_hint: "技术观点"
+    max_items_per_run: 3
+
+  - id: tensorflow_releases
+    name: "TensorFlow Releases"
+    type: rss
+    url: "https://github.com/tensorflow/tensorflow/releases.atom"
+    vendor: "TensorFlow"
+    tier: 1
+    tag_hint: "产品更新"
+    max_items_per_run: 2
+    filter:
+      include_title_regex: '^TensorFlow \d+\.\d+\.\d+$'
+      exclude_link_regex: '(rc|alpha|beta|dev|nightly|preview)\d*$'
+      min_content_chars: 200
+
+  - id: pytorch_blog
+    name: "PyTorch Blog"
+    type: rss
+    url: "https://pytorch.org/blog/feed/"
+    vendor: "PyTorch"
+    tier: 1
+    tag_hint: "技术观点"
+    max_items_per_run: 3
+
+  - id: pytorch_releases
+    name: "PyTorch Releases"
+    type: github_releases
+    # Releases Atom 前 10 条被 trunk 构建占满；用 latest 接口只取最新正式版
+    url: "https://api.github.com/repos/pytorch/pytorch/releases/latest"
+    vendor: "PyTorch"
+    tier: 1
+    tag_hint: "产品更新"
+    max_items_per_run: 1
+    filter:
+      include_title_regex: '^PyTorch \d+\.\d+\.\d+ Release$'
+      min_content_chars: 1000
+
+  - id: opencv_blog
+    name: "OpenCV Blog"
+    type: rss
+    url: "https://opencv.org/feed/"
+    vendor: "OpenCV"
+    tier: 1
+    tag_hint: "技术观点"
+    max_items_per_run: 3
+    filter:
+      exclude_title_regex: '\b(sponsored|webinar|course|discount|sale|hiring|job|black friday)\b'
+
+  - id: opencv_releases
+    name: "OpenCV Releases"
+    type: rss
+    url: "https://github.com/opencv/opencv/releases.atom"
+    vendor: "OpenCV"
+    tier: 1
+    tag_hint: "开源项目"
+    max_items_per_run: 2
+    filter:
+      include_title_regex: '^OpenCV \d+\.\d+\.\d+$'
+      exclude_link_regex: '(rc|alpha|beta|dev|nightly|preview)\d*$'
+      min_content_chars: 100
+
+  - id: langchain_blog
+    name: "LangChain Blog"
+    type: html
+    url: "https://www.langchain.com/blog"
+    vendor: "LangChain"
+    tier: 1
+    tag_hint: "技术观点"
+    max_items_per_run: 3
+    parser:
+      base_url: "https://www.langchain.com"
+      list_selector: "a[href^='/blog/']"
+      link_regex: "^/blog/[^/?#]+/?$"
+      title_selector: "h1"
+      content_selector: '[class*="rich-text"]'
+      max_detail_fetches: 3
+
+  - id: langchain_releases
+    name: "LangChain Releases"
+    type: rss
+    url: "https://github.com/langchain-ai/langchain/releases.atom"
+    vendor: "LangChain"
+    tier: 2
+    tag_hint: "产品更新"
+    max_items_per_run: 2
+    filter:
+      # 仓库 release 包含多个子包，只保留主包/langchain-core 的正式版本
+      include_title_regex: '^langchain(?:-core)?==\d+\.\d+\.\d+$'
+      exclude_link_regex: '(rc|alpha|beta|dev|nightly|preview)\d*$'
+      min_content_chars: 200
+
+  - id: langgraph_releases
+    name: "LangGraph Releases"
+    type: rss
+    url: "https://github.com/langchain-ai/langgraph/releases.atom"
+    vendor: "LangChain"
+    tier: 2
+    tag_hint: "产品更新"
+    max_items_per_run: 2
+    filter:
+      include_title_regex: '^langgraph==\d+\.\d+\.\d+$'
+      exclude_link_regex: '(rc|alpha|beta|dev|nightly|preview)\d*$'
+      min_content_chars: 150
+
+  - id: vllm_releases
+    name: "vLLM Releases"
+    type: rss
+    url: "https://github.com/vllm-project/vllm/releases.atom"
+    vendor: "vLLM"
+    tier: 2
+    tag_hint: "产品更新"
+    max_items_per_run: 2
+    filter:
+      include_title_regex: '^v\d+\.\d+\.\d+$'
+      exclude_link_regex: '(rc|alpha|beta|dev|nightly|preview)\d*$'
+      min_content_chars: 1000
+
+  - id: transformers_releases
+    name: "Transformers Releases"
+    type: rss
+    url: "https://github.com/huggingface/transformers/releases.atom"
+    vendor: "Hugging Face"
+    tier: 1
+    tag_hint: "产品更新"
+    max_items_per_run: 2
+    filter:
+      include_title_regex: '(?:^|\s)v\d+\.\d+\.\d+$'
+      exclude_link_regex: '(rc|alpha|beta|dev|nightly|preview)\d*$'
+      min_content_chars: 200
+
+  - id: threejs_releases
+    name: "three.js Releases"
+    type: rss
+    url: "https://github.com/mrdoob/three.js/releases.atom"
+    vendor: "three.js"
+    tier: 1
+    tag_hint: "开源项目"
+    max_items_per_run: 1
+    filter:
+      # 只保留 rXXX 正式版本（约 1-2 个月一版）
+      include_title_regex: '^r\d+$'
+      min_content_chars: 500
+
+  - id: anthropic_skills
+    name: "Anthropic Skills (GitHub)"
+    type: rss
+    url: "https://github.com/anthropics/skills/commits/main.atom"
+    vendor: "Anthropic"
+    tier: 1
+    tag_hint: "开源项目"
+    max_items_per_run: 3
+    filter:
+      include_title_regex: '\bskills?\b'
+      exclude_title_regex: '\b(typo|readme|chore|lint|format|ci)\b'
+      min_content_chars: 20
+
+  # ---------------- 机器学习 / 深度学习研究与行业媒体（2026-12-24 新增） ----------------
+  - id: bair_blog
+    name: "BAIR Blog (Berkeley AI Research)"
+    type: rss
+    url: "https://bair.berkeley.edu/blog/feed.xml"
+    vendor: "BAIR"
+    tier: 2
+    tag_hint: "技术观点"
+    max_items_per_run: 2
+    filter:
+      exclude_title_regex: '\b(BAIR at|retrospective|announcement)\b'
+
+  - id: mit_news_ai
+    name: "MIT News · Artificial Intelligence"
+    type: rss
+    url: "https://news.mit.edu/rss/topic/artificial-intelligence2"
+    vendor: "MIT"
+    tier: 2
+    tag_hint: "技术观点"
+    max_items_per_run: 3
+    filter:
+      include_title_regex: '\b(AI|artificial intelligence|machine learning|deep learning|LLM|language model|neural|robotic|robot|model|agent|Gemini|OpenAI|computer vision|vision)\b'
+      exclude_title_regex: '\b(named|appointed|elected|honored|award|fellowship|obituary|remembering|wins?)\b'
+
+  - id: google_research_blog
+    name: "Google Research Blog"
+    type: rss
+    url: "https://research.google/blog/rss/"
+    vendor: "Google"
+    tier: 1
+    tag_hint: "技术观点"
+    max_items_per_run: 3
+    filter:
+      include_title_regex: '\b(AI|artificial intelligence|machine learning|deep learning|LLM|language model|Gemini|neural|agent|transformer|vision|speech|robotics?|open-source|model)\b'
+      exclude_title_regex: '\b(webinar|call for|deadline|fellowship|award)\b'
+
+  - id: the_decoder
+    name: "The Decoder"
+    type: rss
+    url: "https://the-decoder.com/feed/"
+    vendor: "The Decoder"
+    tier: 2
+    tag_hint: "行业动态"
+    max_items_per_run: 4
+    filter:
+      exclude_title_regex: '\b(sponsored|advertorial|deal|discount|promo)\b'
+      min_content_chars: 300
+
+  - id: arstechnica_ai
+    name: "Ars Technica · AI"
+    type: rss
+    url: "https://arstechnica.com/ai/feed/"
+    vendor: "Ars Technica"
+    tier: 2
+    tag_hint: "行业动态"
+    max_items_per_run: 3
+    filter:
+      exclude_title_regex: '\b(deals?|sale|sponsored)\b'
+
+  - id: marktechpost
+    name: "MarkTechPost"
+    type: rss
+    url: "https://www.marktechpost.com/feed/"
+    vendor: "MarkTechPost"
+    tier: 2
+    tag_hint: "行业动态"
+    max_items_per_run: 3
+    filter:
+      include_title_regex: '\b(releases?|launches?|introduces?|open-?sources?|open-?weights?|model|models|benchmark|framework|agent|agents|LLM|vision|OCR|speech|robotics|inference|training|fine-?tun|research|paper|dataset|PyTorch|TensorFlow|LangChain|RAG)\b'
+      exclude_title_regex: '\b(best|top \d+|deal|discount|course|webinar|interview|hiring|jobs?|sponsored|review|guide|tutorial|explained|comparison|how to|build)\b'
+
+  - id: kdnuggets
+    name: "KDnuggets"
+    type: rss
+    url: "https://www.kdnuggets.com/feed"
+    vendor: "KDnuggets"
+    tier: 2
+    tag_hint: "技术观点"
+    max_items_per_run: 3
+    filter:
+      include_title_regex: '\b(LLM|agent|agents|RAG|model|models|machine learning|deep learning|PyTorch|TensorFlow|LangChain|MCP|OpenAI|Claude|Gemini|GPT|fine-?tun|open-source|benchmark|transformer|neural|Mamba)\b'
+      exclude_title_regex: '\b(deal|discount|course|webinar|hiring|job|sponsored|free)\b'
+
+  - id: machinelearningmastery
+    name: "MachineLearningMastery"
+    type: rss
+    url: "https://machinelearningmastery.com/feed/"
+    vendor: "MachineLearningMastery"
+    tier: 2
+    tag_hint: "技术观点"
+    max_items_per_run: 2
+    filter:
+      include_title_regex: '\b(LLM|agent|agents|RAG|transformer|fine-?tun|PyTorch|TensorFlow|LangChain|MCP|vLLM|diffusion|vision|deep learning|machine learning|model|models)\b'
+      exclude_title_regex: '\b(deal|discount|course|ebook|sponsored|best)\b'
+
+  # ---------------- 厂商负责人 / 官方 X 账号（T0 / T1） ----------------
+  # 未配置 X Provider 前统一 enabled: false；配置好后逐个打开
+  - id: x_openai
+    name: "OpenAI (@OpenAI)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "OpenAI"
+    options: { user_id: "4398626122" }
+    vendor: "OpenAI"
+    identity: "OpenAI 官方账号（GPT、Codex、ChatGPT 等 AI 产品开发商）"
+    tier: 0
+    enabled: true
+
+  - id: x_sama
+    name: "Sam Altman (@sama)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "sama"
+    options: { user_id: "1605" }
+    vendor: "OpenAI"
+    identity: "Sam Altman，OpenAI CEO"
+    tier: 1
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_anthropic
+    name: "Anthropic (@AnthropicAI)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "AnthropicAI"
+    options: { user_id: "1353836358901501952" }
+    vendor: "Anthropic"
+    identity: "Anthropic 官方账号（Claude 大模型开发商）"
+    tier: 0
+    enabled: true
+
+  - id: x_dario
+    name: "Dario Amodei (@DarioAmodei)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "DarioAmodei"
+    options: { user_id: "874126509245476864" }
+    vendor: "Anthropic"
+    identity: "Dario Amodei，Anthropic CEO 兼联合创始人"
+    tier: 1
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_deepseek
+    name: "DeepSeek (@deepseek_ai)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "deepseek_ai"
+    options: { user_id: "1714580962569588736" }
+    vendor: "DeepSeek"
+    identity: "DeepSeek（深度求索）官方账号"
+    tier: 0
+    enabled: true
+
+  - id: x_googleai
+    name: "Google AI (@GoogleAI)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "GoogleAI"
+    options: { user_id: "33838201" }
+    vendor: "Google"
+    identity: "Google AI 官方账号"
+    tier: 0
+    enabled: true
+
+  - id: x_deepmind
+    name: "Google DeepMind (@GoogleDeepMind)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "GoogleDeepMind"
+    options: { user_id: "4783690002" }
+    vendor: "Google DeepMind"
+    identity: "Google DeepMind 官方账号（Gemini 大模型研发团队）"
+    tier: 0
+    enabled: true
+
+  - id: x_demishassabis
+    name: "Demis Hassabis (@demishassabis)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "demishassabis"
+    options: { user_id: "1482581556" }
+    vendor: "Google DeepMind"
+    identity: "Demis Hassabis，Google DeepMind CEO 兼联合创始人，诺贝尔化学奖得主"
+    tier: 1
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_minimax
+    name: "MiniMax (@MiniMax_AI)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "MiniMax__AI"
+    options: { user_id: "1875078099538423808" }
+    vendor: "MiniMax"
+    identity: "MiniMax（中国大模型公司）官方账号"
+    tier: 0
+    enabled: true
+
+  - id: x_xai
+    name: "xAI (@xai)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "xai"
+    options: { user_id: "2074186776130859008" }
+    vendor: "xAI"
+    identity: "xAI 官方账号（Grok 大模型开发商）"
+    tier: 0
+    enabled: false          # @xai 已变为 protected 空账号（简介 "Now at @SpaceXAI"），时间线接口 404；2026-12-26 停用
+
+  - id: x_elonmusk
+    name: "Elon Musk (@elonmusk)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "elonmusk"
+    vendor: "xAI"
+    identity: "Elon Musk，xAI 创始人、Tesla CEO"
+    tier: 1
+    enabled: false          # 噪音大，默认关闭
+    max_items_per_run: 20
+
+  - id: x_zai
+    name: "Z.ai (@Zai_org)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "Zai_org"
+    options: { user_id: "1726486879456096256" }
+    vendor: "Z.ai"
+    identity: "Z.ai（智谱 AI 的海外品牌，GLM 大模型）官方账号"
+    tier: 0
+    enabled: true
+
+  - id: x_qwen
+    name: "Qwen (@Alibaba_Qwen)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "Alibaba_Qwen"
+    options: { user_id: "1753339277386342400" }
+    vendor: "Qwen"
+    identity: "阿里通义千问（Qwen）官方账号"
+    tier: 0
+    enabled: true
+
+  # ---------------- AI 工具官方 X 账号（T1，热门 AI 产品动态） ----------------
+  - id: x_perplexity
+    name: "Perplexity (@perplexity_ai)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "perplexity_ai"
+    options: { user_id: "1599587232175849472" }
+    vendor: "Perplexity"
+    identity: "Perplexity 官方账号（AI 搜索引擎）"
+    tier: 1
+    enabled: true
+
+  - id: x_kimi
+    name: "Kimi (@Kimi_Moonshot)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "Kimi_Moonshot"
+    options: { user_id: "1863959670169501696" }
+    vendor: "Kimi"
+    identity: "Kimi（月之暗面 Moonshot AI）官方账号"
+    tier: 1
+    enabled: true
+
+  - id: x_elevenlabs
+    name: "ElevenLabs (@ElevenLabs)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "ElevenLabs"
+    options: { user_id: "1478679005788311552" }
+    vendor: "ElevenLabs"
+    identity: "ElevenLabs 官方账号（AI 语音合成与声音克隆平台）"
+    tier: 1
+    enabled: true
+
+  - id: x_runway
+    name: "Runway (@runwayml)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "runwayml"
+    options: { user_id: "1001114465692200960" }
+    vendor: "Runway"
+    identity: "Runway 官方账号（AI 视频生成与编辑平台）"
+    tier: 1
+    enabled: true
+
+  - id: x_suno
+    name: "Suno (@suno)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "suno"
+    options: { user_id: "1519705236713189377" }
+    vendor: "Suno"
+    identity: "Suno 官方账号（AI 音乐生成平台）"
+    tier: 1
+    enabled: true
+
+  # ---------------- 视觉 / 小模型官方 X 账号（T1） ----------------
+  - id: x_ultralytics
+    name: "Ultralytics (@ultralytics)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "ultralytics"
+    options: { user_id: "2342591304" }
+    vendor: "Ultralytics"
+    identity: "Ultralytics 官方账号（YOLO 目标检测模型与视觉工具）"
+    tier: 1
+    enabled: true
+
+  - id: x_roboflow
+    name: "Roboflow (@roboflow)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "roboflow"
+    options: { user_id: "1144354342532722689" }
+    vendor: "Roboflow"
+    identity: "Roboflow 官方账号（计算机视觉数据标注与部署平台）"
+    tier: 1
+    enabled: true
+
+  - id: x_allen_ai
+    name: "Ai2 (@allen_ai)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "allen_ai"
+    options: { user_id: "3442793834" }
+    vendor: "Ai2"
+    identity: "Ai2（艾伦人工智能研究所）官方账号，开源 OLMo、Molmo 等模型"
+    tier: 1
+    enabled: true
+
+  # ---------------- 高频 AI 研究 / 工程 / 工具 X 账号（2026-12-25 新增） ----------------
+  # 2026-12-29 已移除媒体/聚合型账号 minchoi、_akhaliq、arankomatsuzaki；保留 ArtificialAnlys、swyx、simonw、huggingface、_jasonwei（5 个）。
+  - id: x_artificial_anlys
+    name: "Artificial Analysis (@ArtificialAnlys)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "ArtificialAnlys"
+    options: { user_id: "1743487864934162432", image_policy: always }
+    vendor: "Artificial Analysis"
+    identity: "Artificial Analysis 官方账号（独立的大模型能力与价格评测机构）"
+    tier: 1
+    tag_hint: "技术观点"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_swyx
+    name: "swyx (@swyx)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "swyx"
+    options: { user_id: "33521530" }
+    vendor: "swyx"
+    identity: "swyx，AI Engineer 大会发起人、Latent Space 播客主理人，AI 工程师"
+    tier: 1
+    tag_hint: "技术观点"
+    enabled: true
+    max_items_per_run: 20
+
+
+  - id: x_simonw
+    name: "Simon Willison (@simonw)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "simonw"
+    options: { user_id: "12497" }
+    vendor: "Simon Willison"
+    identity: "Simon Willison，Django 联合创始人、开源开发者，Datasette 作者"
+    tier: 1
+    tag_hint: "技术观点"
+    enabled: true
+    max_items_per_run: 20
+
+
+  - id: x_huggingface
+    name: "Hugging Face (@huggingface)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "huggingface"
+    options: { user_id: "778764142412984320" }
+    vendor: "Hugging Face"
+    identity: "Hugging Face 官方账号（开源 AI 模型与社区平台）"
+    tier: 1
+    tag_hint: "开源项目"
+    enabled: true
+    max_items_per_run: 20
+
+
+  - id: x_jasonwei
+    name: "Jason Wei (@_jasonwei)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "_jasonwei"
+    options: { user_id: "1319101874532978690" }
+    vendor: "Jason Wei"
+    identity: "Jason Wei，OpenAI 研究员，思维链（Chain-of-Thought）论文作者"
+    tier: 1
+    tag_hint: "技术观点"
+    enabled: true
+    max_items_per_run: 20
+
+  # ---------------- 研究 / 工程 / 实验室内部人士 X 账号（2026-12-27 新增，T1，12 启用） ----------------
+  # XFeedAPI 核验（2026-12-27，近 7 天返回/非转推）：omarsar0 20/10、natolambert 20/15、gdb 19/18、
+  # emollick 20/16、reach_vb 20/16、fchollet 13/11、SemiAnalysis_ 17/7、rasbt 6/3、
+  # OfficialLoganK 4/3、alexalbert__ 9/5、ClaudeAI 9/4、togethercompute 19/12。
+  - id: x_claudeai
+    name: "Claude (@ClaudeAI)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "ClaudeAI"
+    options: { user_id: "1943306828697550848" }
+    vendor: "Anthropic"
+    identity: "Claude 官方账号（Anthropic 旗下 AI 助手）"
+    tier: 1
+    tag_hint: "产品更新"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_togethercompute
+    name: "Together AI (@togethercompute)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "togethercompute"
+    options: { user_id: "1592266692528197632" }
+    vendor: "Together AI"
+    identity: "Together AI 官方账号（开源模型推理云与微调平台）"
+    tier: 1
+    tag_hint: "开源项目"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_omarsar0
+    name: "Elvis Saravia (@omarsar0)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "omarsar0"
+    options: { user_id: "3448284313" }
+    vendor: "DAIR.AI"
+    identity: "Elvis Saravia，DAIR.AI 创始人，AI 研究者与教育者，Prompt Engineering Guide 作者"
+    tier: 1
+    tag_hint: "研究论文"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_natolambert
+    name: "Nathan Lambert (@natolambert)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "natolambert"
+    options: { user_id: "2939913921" }
+    vendor: "Nathan Lambert"
+    identity: "Nathan Lambert，AI2 研究员，Interconnects 作者，RLHF 与开源模型研究者"
+    tier: 1
+    tag_hint: "技术观点"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_gdb
+    name: "Greg Brockman (@gdb)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "gdb"
+    options: { user_id: "162124540" }
+    vendor: "OpenAI"
+    identity: "Greg Brockman，OpenAI 联合创始人兼总裁"
+    tier: 1
+    tag_hint: "技术观点"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_emollick
+    name: "Ethan Mollick (@emollick)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "emollick"
+    options: { user_id: "39125788" }
+    vendor: "Ethan Mollick"
+    identity: "Ethan Mollick，沃顿商学院教授，研究 AI 与工作/教育，One Useful Thing 作者"
+    tier: 1
+    tag_hint: "技术观点"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_reach_vb
+    name: "Vaibhav Srivastav (@reach_vb)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "reach_vb"
+    options: { user_id: "874987512850128897" }
+    vendor: "OpenAI"
+    identity: "Vaibhav Srivastav，AI 开发者布道师与内容创作者（OpenAI）"
+    tier: 1
+    tag_hint: "开源项目"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_fchollet
+    name: "François Chollet (@fchollet)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "fchollet"
+    options: { user_id: "68746721" }
+    vendor: "ARC Prize"
+    identity: "François Chollet，Keras 深度学习库作者、ARC-AGI 基准创建者，ARC Prize 联合创始人"
+    tier: 1
+    tag_hint: "研究论文"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_semianalysis
+    name: "SemiAnalysis (@SemiAnalysis_)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "SemiAnalysis_"
+    options: { user_id: "1745106082790318080" }
+    vendor: "SemiAnalysis"
+    identity: "SemiAnalysis 官方账号（半导体与 AI 算力产业链分析机构）"
+    tier: 1
+    tag_hint: "技术观点"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_rasbt
+    name: "Sebastian Raschka (@rasbt)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "rasbt"
+    options: { user_id: "865622395" }
+    vendor: "Sebastian Raschka"
+    identity: "Sebastian Raschka，机器学习研究者、LLM 教育者，Ahead of AI 作者"
+    tier: 1
+    tag_hint: "研究论文"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_officiallogank
+    name: "Logan Kilpatrick (@OfficialLoganK)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "OfficialLoganK"
+    options: { user_id: "284333988" }
+    vendor: "Google"
+    identity: "Logan Kilpatrick，Google AI Studio 与 Gemini API 产品负责人"
+    tier: 1
+    tag_hint: "产品更新"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_alexalbert
+    name: "Alex Albert (@alexalbert__)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "alexalbert__"
+    options: { user_id: "1380719534970040322" }
+    vendor: "Anthropic"
+    identity: "Alex Albert，Anthropic 开发者关系负责人（Claude Relations）"
+    tier: 1
+    tag_hint: "技术观点"
+    enabled: true
+    max_items_per_run: 20
+
+  # ---------------- 一线专家 / 企业家 / 资深工程师 X 账号（2026-12-29 新增，T1，27 启用） ----------------
+  # 低频账号 karpathy/polynoamial/markchen90/mikeyk/richardsocher/jensenhuang 单独设置 fetch_interval_min: 720（12 小时）
+  # 由 XFeedAPI user/info 核验 user_id/粉丝数，并用近 7 天/30 天推文核验活跃度；仅收专家/企业家/资深工程师，不含媒体人。
+  - id: x_karpathy
+    name: "Andrej Karpathy (@karpathy)"
+    type: x_account
+    fetch_interval_min: 720     # 低频账号：12 小时抓取一次
+    handle: "karpathy"
+    options: { user_id: "33836629" }
+    vendor: "Anthropic"
+    identity: "Andrej Karpathy，Anthropic 研究员、Eureka Labs 创始人，前 Tesla AI 总监、OpenAI 创始成员"
+    tier: 1
+    tag_hint: "技术观点"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_ylecun
+    name: "Yann LeCun (@ylecun)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "ylecun"
+    options: { user_id: "48008938" }
+    vendor: "AMI Labs"
+    identity: "Yann LeCun，图灵奖得主，AMI Labs 创始人兼 CEO，前 Meta 首席 AI 科学家"
+    tier: 1
+    tag_hint: "技术观点"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_mustafasuleyman
+    name: "Mustafa Suleyman (@mustafasuleyman)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "mustafasuleyman"
+    options: { user_id: "2314443930" }
+    vendor: "Microsoft"
+    identity: "Mustafa Suleyman，Microsoft AI CEO，DeepMind 联合创始人"
+    tier: 1
+    tag_hint: "技术观点"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_miramurati
+    name: "Mira Murati (@miramurati)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "miramurati"
+    options: { user_id: "180115578" }
+    vendor: "Thinking Machines Lab"
+    identity: "Mira Murati，Thinking Machines Lab CEO，前 OpenAI CTO"
+    tier: 1
+    tag_hint: "技术观点"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_drfeifei
+    name: "Fei-Fei Li (@drfeifei)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "drfeifei"
+    options: { user_id: "130745589" }
+    vendor: "AMD"
+    identity: "Fei-Fei Li 李飞飞，斯坦福教授、ImageNet 发起人，现 AMD 首席科学家，World Labs 创始人"
+    tier: 1
+    tag_hint: "技术观点"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_jeffdean
+    name: "Jeff Dean (@JeffDean)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "JeffDean"
+    options: { user_id: "911297187664949248" }
+    vendor: "Discovery Loop"
+    identity: "Jeff Dean，Discovery Loop 联合创始人兼 CEO，前 Google 首席科学家"
+    tier: 1
+    tag_hint: "技术观点"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_soumithchintala
+    name: "Soumith Chintala (@soumithchintala)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "soumithchintala"
+    options: { user_id: "70831441" }
+    vendor: "Thinking Machines Lab"
+    identity: "Soumith Chintala，PyTorch 联合创始人，Thinking Machines Lab CTO"
+    tier: 1
+    tag_hint: "技术观点"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_bcherny
+    name: "Boris Cherny (@bcherny)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "bcherny"
+    options: { user_id: "159337660" }
+    vendor: "Anthropic"
+    identity: "Boris Cherny，Claude Code 创建者，Anthropic 工程师"
+    tier: 1
+    tag_hint: "产品更新"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_aravsrinivas
+    name: "Aravind Srinivas (@AravSrinivas)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "AravSrinivas"
+    options: { user_id: "759894532649545732" }
+    vendor: "Perplexity"
+    identity: "Aravind Srinivas，Perplexity CEO"
+    tier: 1
+    tag_hint: "产品更新"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_clementdelangue
+    name: "Clément Delangue (@ClementDelangue)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "ClementDelangue"
+    options: { user_id: "186420551" }
+    vendor: "Hugging Face"
+    identity: "Clément Delangue，Hugging Face CEO"
+    tier: 1
+    tag_hint: "产品更新"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_kaifulee
+    name: "Kai-Fu Lee 李开复 (@kaifulee)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "kaifulee"
+    options: { user_id: "50940456" }
+    vendor: "01.AI"
+    identity: "李开复，零一万物 CEO、创新工场董事长"
+    tier: 1
+    tag_hint: "技术观点"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_carmack
+    name: "John Carmack (@ID_AA_Carmack)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "ID_AA_Carmack"
+    options: { user_id: "175624200" }
+    vendor: "Keen Technologies"
+    identity: "John Carmack，Doom/Quake 之父，Keen Technologies 创始人，前 Oculus CTO"
+    tier: 1
+    tag_hint: "技术观点"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_polynoamial
+    name: "Noam Brown (@polynoamial)"
+    type: x_account
+    fetch_interval_min: 720     # 低频账号：12 小时抓取一次
+    handle: "polynoamial"
+    options: { user_id: "825088493764407298" }
+    vendor: "OpenAI"
+    identity: "Noam Brown，OpenAI 推理研究员，o1 等推理模型核心贡献者"
+    tier: 1
+    tag_hint: "研究论文"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_markchen90
+    name: "Mark Chen (@markchen90)"
+    type: x_account
+    fetch_interval_min: 720     # 低频账号：12 小时抓取一次
+    handle: "markchen90"
+    options: { user_id: "1273327266957688832" }
+    vendor: "OpenAI"
+    identity: "Mark Chen，OpenAI 首席研究官（CRO）"
+    tier: 1
+    tag_hint: "技术观点"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_mikeyk
+    name: "Mike Krieger (@mikeyk)"
+    type: x_account
+    fetch_interval_min: 720     # 低频账号：12 小时抓取一次
+    handle: "mikeyk"
+    options: { user_id: "12831" }
+    vendor: "Anthropic"
+    identity: "Mike Krieger，Instagram 联合创始人，Anthropic 产品负责人（Anthropic Labs）"
+    tier: 1
+    tag_hint: "产品更新"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_neelnanda
+    name: "Neel Nanda (@NeelNanda5)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "NeelNanda5"
+    options: { user_id: "1542528075128348674" }
+    vendor: "Independent"
+    identity: "Neel Nanda，AI 可解释性研究者，前 Google DeepMind 可解释性负责人"
+    tier: 1
+    tag_hint: "研究论文"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_alexandr_wang
+    name: "Alexandr Wang (@alexandr_wang)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "alexandr_wang"
+    options: { user_id: "615818451" }
+    vendor: "Meta"
+    identity: "Alexandr Wang，Meta 首席 AI 官，Scale AI 创始人"
+    tier: 1
+    tag_hint: "技术观点"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_richardsocher
+    name: "Richard Socher (@RichardSocher)"
+    type: x_account
+    fetch_interval_min: 720     # 低频账号：12 小时抓取一次
+    handle: "RichardSocher"
+    options: { user_id: "1442906958" }
+    vendor: "You.com"
+    identity: "Richard Socher，You.com CEO，前 Salesforce 首席科学家"
+    tier: 1
+    tag_hint: "技术观点"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_hardmaru
+    name: "David Ha (@hardmaru)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "hardmaru"
+    options: { user_id: "2895499182" }
+    vendor: "Sakana AI"
+    identity: "David Ha，Sakana AI 联合创始人兼 CEO，前 Google Brain 研究员"
+    tier: 1
+    tag_hint: "模型发布"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_clattner
+    name: "Chris Lattner (@clattner_llvm)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "clattner_llvm"
+    options: { user_id: "2543588034" }
+    vendor: "Qualcomm"
+    identity: "Chris Lattner，LLVM/Clang/Swift 作者，Modular 创始人，现 Qualcomm AI 负责人"
+    tier: 1
+    tag_hint: "技术观点"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_hwchase17
+    name: "Harrison Chase (@hwchase17)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "hwchase17"
+    options: { user_id: "2728439146" }
+    vendor: "LangChain"
+    identity: "Harrison Chase，LangChain 联合创始人兼 CEO"
+    tier: 1
+    tag_hint: "产品更新"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_rauchg
+    name: "Guillermo Rauch (@rauchg)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "rauchg"
+    options: { user_id: "15540222" }
+    vendor: "Vercel"
+    identity: "Guillermo Rauch，Vercel CEO，Next.js 作者"
+    tier: 1
+    tag_hint: "产品更新"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_steipete
+    name: "Peter Steinberger (@steipete)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "steipete"
+    options: { user_id: "25401953" }
+    vendor: "OpenClaw"
+    identity: "Peter Steinberger，OpenClaw 作者，iOS 开发专家"
+    tier: 1
+    tag_hint: "产品更新"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_mitsuhiko
+    name: "Armin Ronacher (@mitsuhiko)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "mitsuhiko"
+    options: { user_id: "12963432" }
+    vendor: "Earendil"
+    identity: "Armin Ronacher，Flask 作者，Earendil 创始人"
+    tier: 1
+    tag_hint: "技术观点"
+    enabled: true
+    max_items_per_run: 20
+
+
+  - id: x_jerryjliu
+    name: "Jerry Liu (@jerryjliu0)"
+    type: x_account
+    fetch_interval_min: 120
+    handle: "jerryjliu0"
+    options: { user_id: "369777416" }
+    vendor: "LlamaIndex"
+    identity: "Jerry Liu，LlamaIndex 联合创始人兼 CEO"
+    tier: 1
+    tag_hint: "产品更新"
+    enabled: true
+    max_items_per_run: 20
+
+  - id: x_jensenhuang
+    name: "Jensen Huang 黄仁勋 (@JensenHuang)"
+    type: x_account
+    fetch_interval_min: 720     # 低频账号：12 小时抓取一次
+    handle: "JensenHuang"
+    options: { user_id: "2070631956824698880" }
+    vendor: "NVIDIA"
+    identity: "黄仁勋，NVIDIA 创始人兼 CEO"
+    tier: 1
+    tag_hint: "产品更新"
+    enabled: true
+    max_items_per_run: 20
+
+  # ---------------- 社区榜单（T2 / T3） ----------------
+  - id: hn_front
+    name: "Hacker News Front Page"
+    type: hn
+    vendor: "HackerNews"
+    tier: 2
+    max_items_per_run: 20
+    options:
+      mode: front_page
+      min_points: 30
+      require_ai_keywords: true
+      ai_keywords: ["AI", "LLM", "OpenAI", "Anthropic", "Claude", "GPT", "Gemini", "DeepSeek", "Qwen", "MiniMax", "Grok", "GLM", "agent", "model", "diffusion", "transformer", "RAG", "MCP", "Hugging Face", "Cursor", "Perplexity", "Kimi", "Ollama", "Codex", "Copilot", "ElevenLabs", "YOLO", "computer vision", "object detection", "segmentation", "OCR", "DINO", "SAM", "VLM", "Whisper", "speech recognition", "robotics", "Molmo", "MiniCPM", "SmolLM", "Nemotron", "Mamba", "RWKV", "on-device", "PyTorch", "TensorFlow", "OpenCV", "llama.cpp", "LangChain", "vLLM", "Claude Skills", "Agent Skills", "deep learning"]
+
+  - id: hn_ai_search
+    name: "Hacker News AI Stories"
+    type: hn
+    vendor: "HackerNews"
+    tier: 3
+    max_items_per_run: 15
+    options:
+      mode: ai_search
+      min_points: 10
+      lookback_hours: 1
+      lookback_hours_first_run: 12
+      ai_keywords: ["AI", "LLM", "OpenAI", "Anthropic", "Claude", "GPT", "Gemini", "DeepSeek", "Qwen", "MiniMax", "xAI", "Grok", "GLM", "agent", "RAG", "diffusion", "Cursor", "Perplexity", "Kimi", "Ollama", "Codex", "Copilot", "MCP", "YOLO", "computer vision", "object detection", "OCR", "VLM", "Whisper", "PyTorch", "TensorFlow", "OpenCV", "llama.cpp", "LangChain", "vLLM", "Claude Skills", "Agent Skills", "deep learning"]
+
+  - id: gh_trending
+    name: "GitHub Trending"
+    type: github_trending
+    vendor: "GitHub"
+    tier: 2
+    max_items_per_run: 15
+    options:
+      since: daily
+      ai_keywords: ["llm", "agent", "ai", "rag", "diffusion", "transformer", "gpt", "model", "mcp", "voice", "vision", "machine learning", "neural", "deep learning", "openai", "claude", "gemini", "deepseek", "qwen", "yolo", "ultralytics", "roboflow", "sam2", "sam3", "dino", "dinov2", "dinov3", "segmentation", "object detection", "ocr", "document ai", "vlm", "whisper", "speech", "tts", "asr", "on-device", "edge ai", "quantization", "small language model", "slm", "molmo", "smollm", "minicpm", "nemotron", "lfm", "tabpfn", "anomalib", "mamba", "rwkv", "cnn", "rnn", "vision language model", "pose estimation", "depth estimation", "anomaly detection", "ollama", "llama.cpp", "ggml", "opencv", "pytorch", "tensorflow", "keras", "langchain", "langgraph", "vllm", "transformers", "skills", "claude skills", "agent skills"]
+      fallback_min_stars: 200
+      fallback_days: 7
+      fallback_keywords: ["llm", "ai agent", "machine learning", "computer vision", "yolo", "vision language model", "small language model", "pytorch", "tensorflow", "langchain", "opencv", "llama.cpp"]
+
+  - id: hf_models
+    name: "HuggingFace Trending Models"
+    type: huggingface
+    vendor: "HuggingFace"
+    tier: 2
+    max_items_per_run: 10
+    options:
+      endpoint: models
+      limit: 30
+      min_trending_score: 10
+      min_likes: 50
+      # 降噪：过滤第三方量化/衍生版本，只保留原始模型发布（可按需增删）
+      exclude_keywords: ["gguf", "awq", "gptq", "exl2", "mlx", "uncensored", "abliterated", "quantized", "fp8", "int4", "int8"]
+
+  - id: hf_papers
+    name: "HuggingFace Daily Papers"
+    type: huggingface
+    vendor: "HuggingFace"
+    tier: 2
+    max_items_per_run: 10
+    options:
+      endpoint: daily_papers
+      limit: 30
+
+  # ---------------- 国内政策文件：中央 / 部委（2026-12-30 新增，T1/T2） ----------------
+  - id: gov_cn_gw_ai
+    name: "中国政府网 · 国务院政策文件库（国务院文件，全文搜“人工智能”）"
+    type: json_api
+    url: "https://sousuo.www.gov.cn/search-gov/data"
+    vendor: "中国政府网"
+    tier: 1
+    tag_hint: "政策监管"
+    max_items_per_run: 20
+    options:
+      params:
+        t: zhengcelibrary_gw
+        q: "人工智能"
+        timetype: timeqb
+        sort: pubtime
+        sortType: "1"
+        p: "1"
+        n: "30"
+        type: gwyzcwjk
+      items_path: searchVO.listVO
+      title_path: title
+      content_path: summary
+      date_path: ptime
+      id_path: id
+      author_path: puborg
+      url_path: url
+      score_boost: 10
+
+  - id: gov_cn_bm_ai
+    name: "中国政府网 · 国务院政策文件库（部门文件，全文搜“人工智能”）"
+    type: json_api
+    url: "https://sousuo.www.gov.cn/search-gov/data"
+    vendor: "中国政府网"
+    tier: 1
+    tag_hint: "政策监管"
+    max_items_per_run: 30
+    options:
+      params:
+        t: zhengcelibrary_bm
+        q: "人工智能"
+        timetype: timeqb
+        sort: pubtime
+        sortType: "1"
+        p: "1"
+        n: "50"
+        type: gwyzcwjk
+      items_path: searchVO.listVO
+      title_path: title
+      content_path: summary
+      date_path: ptime
+      id_path: id
+      author_path: puborg
+      url_path: url
+      score_boost: 10
+
+  - id: ndrc_ai
+    enabled: false  # 2026-12-30: GitHub Actions 海外网络拉取失败，暂停用
+    name: "国家发展改革委 · 文件库（全文搜“人工智能”）"
+    type: json_api
+    url: "https://fwfx.ndrc.gov.cn/api/query"
+    vendor: "国家发展改革委"
+    tier: 1
+    tag_hint: "政策监管"
+    max_items_per_run: 20
+    options:
+      params:
+        qt: "人工智能"
+        tab: all
+        page: "1"
+        pageSize: "20"
+        siteCode: bm04000fgk
+        key: CAB549A94CF659904A7D6B0E8FC8A7E9
+        startDateStr: ""
+        endDateStr: ""
+        timeOption: "0"
+        sort: dateDesc
+      items_path: data.resultList
+      title_path: title
+      content_path: summary
+      date_path: docDate
+      id_path: reference
+      author_path: domainSiteName
+      url_path: url
+      score_boost: 10
+
+  - id: cac_policy
+    name: "中央网信办 · 政策法规"
+    type: html
+    url: "https://www.cac.gov.cn/wxzw/zcfg/A093703index_1.htm"
+    vendor: "中央网信办"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.cac.gov.cn"
+      list_selector: "#loadingInfoPage h5 a"
+      link_regex: "^/20\\d{2}-\\d{2}/\\d{2}/c_\\d+\\.htm$"
+      title_selector: "h1.title"
+      date_selector: "#pubtime"
+      content_selector: ".main-content"
+      max_detail_fetches: 5
+
+  - id: nda_policy
+    name: "国家数据局 · 政策发布"
+    type: html
+    url: "https://www.nda.gov.cn/sjj/zwgk/zcfb/list/index_pc_1.html"
+    vendor: "国家数据局"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.nda.gov.cn"
+      list_selector: "ul.u-list > li > a"
+      link_regex: "^/sjj/zwgk/zcfb/\\d{4}/\\d+_pc\\.html$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".article"
+      max_detail_fetches: 5
+
+  - id: moe_central
+    name: "教育部 · 中央文件（中办/国办及中央文件）"
+    type: html
+    url: "https://www.moe.gov.cn/jyb_xxgk/moe_1777/moe_1778/"
+    vendor: "教育部"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      list_selector: "ul#list li a"
+      link_regex: "^/jyb_xxgk/moe_1777/moe_1778/20\\d{4}/t\\d+_\\d+\\.html$"
+      title_selector: "h1"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".TRS_Editor"
+      max_detail_fetches: 5
+
+  # ---------------- 国内省级政府政策文件（2026-12-30 新增，18 个省级行政区，T2 全文 AI 过滤） ----------------
+  - id: bj_policy
+    name: "北京市 · 政策文件（最新政策）"
+    type: html
+    url: "https://www.beijing.gov.cn/zhengce/zhengcefagui/"
+    vendor: "北京市人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.beijing.gov.cn/zhengce/zhengcefagui/"
+      list_selector: "ul.default_news li a"
+      link_regex: "^/zhengce/zhengcefagui/20\\d{4}/t\\d+_\\d+\\.html$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: "#mainText"
+      max_detail_fetches: 5
+
+  - id: tj_policy
+    name: "天津市 · 政府文件"
+    type: html
+    url: "https://www.tj.gov.cn/zwgk/szfwj/"
+    vendor: "天津市人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.tj.gov.cn/zwgk/szfwj/"
+      list_selector: "div.list-item a"
+      link_regex: "^/zwgk/szfwj/[^/]+/20\\d{4}/t\\d+_\\d+\\.html$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".trs_editor_view"
+      max_detail_fetches: 5
+
+  - id: hebei_policy
+    enabled: false  # 2026-12-30: GitHub Actions 海外网络拉取失败，暂停用
+    name: "河北省 · 政策（省政府/办公厅文件）"
+    type: html
+    url: "https://www.hebei.gov.cn/columns/49f13cc2-db03-4d0c-b4fe-2f3f659d3b6e/index.html"
+    vendor: "河北省人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.hebei.gov.cn/columns/49f13cc2-db03-4d0c-b4fe-2f3f659d3b6e/index.html"
+      list_selector: "li.xxgk_gfxwjk-list-li p.xxgk_gfxwjk-list-title a"
+      link_regex: "^/columns/[0-9a-f-]+/20\\d{4}/\\d{2}/[0-9a-f-]+\\.html$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".zoom"
+      max_detail_fetches: 5
+
+  - id: shanxi_policy
+    enabled: false  # 2026-12-30: GitHub Actions 海外网络拉取失败，暂停用
+    name: "山西省 · 履职依据（省委/省政府文件）"
+    type: html
+    url: "https://www.shanxi.gov.cn/zfxxgk/zfxxgkzl/fdzdgknr/lzyj/"
+    vendor: "山西省人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.shanxi.gov.cn/zfxxgk/zfxxgkzl/fdzdgknr/lzyj/"
+      list_selector: "ul.common-textnews-list li a"
+      link_regex: "^/zcwjk/.+/20\\d{4}/t\\d+_\\d+\\.shtml$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".trs_editor_view"
+      max_detail_fetches: 5
+
+  - id: ln_policy
+    name: "辽宁省 · 政府文件"
+    type: html
+    url: "https://www.ln.gov.cn/web/zwgkx/zfwj/index.shtml"
+    vendor: "辽宁省人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.ln.gov.cn"
+      list_selector: "ul.list-ul-two.hy li a[id='TITLETEXT']"
+      link_regex: "^/web/zwgkx/zfwj/szfwj/20\\d{2}n/\\d+/index\\.shtml$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".content"
+      max_detail_fetches: 5
+
+  - id: sh_policy
+    name: "上海市 · 政策文件（市政府/办公厅文件）"
+    type: html
+    url: "https://www.shanghai.gov.cn/nw12344/index.html"
+    vendor: "上海市人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.shanghai.gov.cn"
+      list_selector: "ul.tadaty-list li > a[href^='/nw12344/']"
+      link_regex: "^/nw12344/\\d{8}/[0-9a-f]+\\.html$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".Article_content"
+      max_detail_fetches: 5
+
+  - id: ah_policy
+    enabled: false  # 2026-12-30: GitHub Actions 海外网络拉取失败，暂停用
+    name: "安徽省 · 政府文件（省政府文件）"
+    type: html
+    url: "https://www.ah.gov.cn/public/column/1681?type=4&catId=6708431&action=list"
+    vendor: "安徽省人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.ah.gov.cn/public/column/1681?type=4&catId=6708431&action=list"
+      list_selector: "li.mc a.title"
+      link_regex: "^/public/1681/\\d+\\.html$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".wzcon"
+      max_detail_fetches: 5
+
+  - id: fujian_policy
+    name: "福建省 · 最新文件"
+    type: html
+    url: "https://www.fujian.gov.cn/zwgk/zxwj/"
+    vendor: "福建省人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      list_selector: "div.gl_list li.inc_list_li > a[title]"
+      link_regex: "^/zwgk/zxwj/[a-z0-9]+/20\\d{4}/t\\d+_\\d+\\.htm$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".TRS_Editor"
+      max_detail_fetches: 5
+
+  - id: hubei_policy
+    name: "湖北省 · 省政府文件"
+    type: html
+    url: "https://www.hubei.gov.cn/zfwj/"
+    vendor: "湖北省人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.hubei.gov.cn/zfwj/"
+      list_selector: "li > a[target='_blank']"
+      link_regex: "^/zfwj/e[a-z]+/20\\d{4}/t\\d+_\\d+\\.shtml$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".view"
+      max_detail_fetches: 5
+
+  - id: hunan_policy
+    enabled: false  # 2026-12-30: GitHub Actions 海外网络拉取失败，暂停用
+    name: "湖南省 · 省政府文件"
+    type: html
+    url: "https://www.hunan.gov.cn/hnszf/xxgk/wjk/szfwj/wjk_glrb.html"
+    vendor: "湖南省人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.hunan.gov.cn"
+      list_selector: "table.table td.txt-left a"
+      link_regex: "^/hnszf/xxgk/wjk/szfwj/20\\d{4}/t\\d+_\\d+\\.html$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".content"
+      max_detail_fetches: 5
+
+  - id: hainan_policy
+    enabled: false  # 2026-12-30: GitHub Actions 海外网络拉取失败，暂停用
+    name: "海南省 · 政策文件（省委/省政府/办公厅文件）"
+    type: html
+    url: "https://www.hainan.gov.cn/hainan/zfwj/szfzcwj.shtml"
+    vendor: "海南省人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.hainan.gov.cn"
+      list_selector: "div.xgzcwj0404-lm2-r-nr-ty-m ul li a"
+      link_regex: "^/hainan/[a-z]+/20\\d{4}/[0-9a-f]+\\.shtml$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".zoom"
+      max_detail_fetches: 5
+
+  - id: yunnan_policy
+    name: "云南省 · 最新文件"
+    type: html
+    url: "https://www.yn.gov.cn/zwgk/zcwj/zxwj/"
+    vendor: "云南省人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.yn.gov.cn/zwgk/zcwj/zxwj/"
+      list_selector: "table.wjlb td a"
+      link_regex: "^/zwgk/zcwj/zxwj/20\\d{4}/t\\d+_\\d+\\.html$"
+      date_selector: "meta[name='pubdate']"
+      content_selector: ".trs_editor_view"
+      max_detail_fetches: 5
+
+  - id: qinghai_policy
+    name: "青海省 · 省政府/办公厅文件"
+    type: html
+    url: "http://www.qinghai.gov.cn/xxgk/index.html"
+    vendor: "青海省人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "http://www.qinghai.gov.cn/xxgk/"
+      list_selector: "ul.ulo li a"
+      link_regex: "^/xxgk/xxgk/fd/zfwj/20\\d{4}/t\\d+_\\d+\\.html$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".view"
+      max_detail_fetches: 5
+
+  - id: ningxia_policy
+    name: "宁夏 · 自治区政府文件"
+    type: html
+    url: "https://www.nx.gov.cn/zwgk/qzfwj/"
+    vendor: "宁夏回族自治区人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.nx.gov.cn/zwgk/qzfwj/"
+      list_selector: "div.title-main.lf a"
+      link_regex: "^/zwgk/(?:qzfwj|gfxwj)/20\\d{4}/t\\d+_\\d+\\.html$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".view"
+      max_detail_fetches: 5
+
+  - id: guizhou_policy
+    enabled: false  # 2026-12-30: GitHub Actions 海外网络拉取失败，暂停用
+    name: "贵州省 · 省政府令"
+    type: html
+    url: "https://www.guizhou.gov.cn/zwgk/zcfg/szfwj/szfl/"
+    vendor: "贵州省人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.guizhou.gov.cn/zwgk/zcfg/szfwj/szfl/"
+      list_selector: "ul.ResultCon li h3 a"
+      link_regex: "^/zwgk/zcfg/szfwj/szfl/20\\d{4}/t\\d+_\\d+\\.html$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".trs_editor_view"
+      max_detail_fetches: 5
+
+  - id: xizang_policy
+    name: "西藏 · 政府规章"
+    type: html
+    url: "https://www.xizang.gov.cn/zwgk/zfxxgk/fdzdgknr/zc/gz/"
+    vendor: "西藏自治区人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.xizang.gov.cn/zwgk/zfxxgk/fdzdgknr/zc/gz/"
+      list_selector: "div.list-box div.list-item div.title a.title-main"
+      link_regex: "^/zwgk/zfxxgk/fdzdgknr/zc/gz/20\\d{4}/t\\d+_\\d+\\.html$"
+      content_selector: ".view"
+      max_detail_fetches: 5
+
+  - id: shaanxi_policy
+    enabled: false  # 2026-12-30: GitHub Actions 海外网络拉取失败，暂停用
+    name: "陕西省 · 省政府规章/政府令"
+    type: html
+    url: "https://www.shaanxi.gov.cn/zfxxgk/fdzdgknr/zcwj/nszfwj/zfl/"
+    vendor: "陕西省人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.shaanxi.gov.cn/zfxxgk/fdzdgknr/zcwj/nszfwj/zfl/"
+      list_selector: "ul.gov-item li div.a-news a"
+      link_regex: "^/zfxxgk/fdzdgknr/zcwj/nszfwj/zfl/20\\d{4}/t\\d+_\\d+\\.html$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".view"
+      max_detail_fetches: 5
+
+  - id: cq_policy
+    enabled: false  # 2026-12-30: GitHub Actions 海外网络拉取失败，暂停用
+    name: "重庆市 · 市委有关文件"
+    type: html
+    url: "https://www.cq.gov.cn/zwgk/zfxxgkml/szfwj/swygwj/"
+    vendor: "重庆市人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.cq.gov.cn/zwgk/zfxxgkml/szfwj/swygwj/"
+      list_selector: "div.gov-file-list-item ul li a"
+      link_regex: "^/zwgk/zfxxgkml/szfwj/swygwj/20\\d{4}/t\\d+_\\d+\\.html$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".trs_editor_view"
+      max_detail_fetches: 5
+
+  # ---------------- 国内高校 / 科研机构 / 学会（2026-12-30 新增，T1/T2） ----------------
+  - id: casia_kydt
+    name: "中科院自动化所 · 科研动态"
+    type: html
+    url: "https://ia.cas.cn/kxyj/kydt_1/"
+    vendor: "中科院自动化研究所"
+    tier: 1
+    tag_hint: "研究论文"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://ia.cas.cn/kxyj/kydt_1/"
+      list_selector: "ul.wenzi-item li a"
+      link_regex: "^/kxyj/kydt_1/20\\d{4}/t\\d+_\\d+\\.html$"
+      title_selector: "h2.title"
+      date_selector: ".detail .zuozhe"
+      content_selector: ".trs_editor_view"
+      max_detail_fetches: 5
+
+  - id: shlab_info
+    name: "上海人工智能实验室 · 科研动态"
+    type: html
+    url: "https://www.shlab.org.cn/info"
+    vendor: "上海人工智能实验室"
+    tier: 1
+    tag_hint: "研究论文"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.shlab.org.cn"
+      list_selector: "div.m-list13 .itembox a[href^='/news/']"
+      link_regex: "^/news/\\d+$"
+      title_selector: ".m-detail h1"
+      date_selector: ".m-detail h4"
+      content_selector: ".m-txt"
+      max_detail_fetches: 5
+
+  - id: caai_news
+    name: "中国人工智能学会 · 学会新闻"
+    type: html
+    url: "https://www.caai.cn/site/term/13.html"
+    vendor: "中国人工智能学会"
+    tier: 1
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.caai.cn"
+      list_selector: "ul.list-bg li a"
+      link_regex: "^/site/content/\\d+\\.html$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".content"
+      max_detail_fetches: 5
+
+  - id: air_news
+    name: "清华大学智能产业研究院（AIR）· 新闻中心"
+    type: html
+    url: "https://air.tsinghua.edu.cn/lby.jsp?urltype=tree.TreeTempUrl&wbtreeid=1007&order=1"
+    vendor: "清华大学智能产业研究院"
+    tier: 1
+    tag_hint: "研究论文"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://air.tsinghua.edu.cn"
+      list_selector: "a[href^='info/1007/']"
+      link_regex: "^/info/1007/\\d+\\.htm$"
+      title_selector: ".nrye_tit h1"
+      date_selector: ".nrye_tit span"
+      content_selector: ".v_news_content"
+      max_detail_fetches: 5
+
+  - id: iiis_news
+    name: "清华大学交叉信息研究院 · 新闻动态"
+    type: html
+    url: "https://iiis.tsinghua.edu.cn/xwdt/yxdt.htm"
+    vendor: "清华大学交叉信息研究院"
+    tier: 1
+    tag_hint: "研究论文"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://iiis.tsinghua.edu.cn/xwdt/"
+      list_selector: "ul.ls13 li a"
+      link_regex: "^/info/1018/\\d+\\.htm$"
+      title_selector: ".arc-tit h3"
+      date_selector: ".arc-tit h4"
+      content_selector: ".arc-con"
+      max_detail_fetches: 5
+
+  - id: ict_news
+    name: "中科院计算所 · 综合新闻"
+    type: html
+    url: "https://www.ict.ac.cn/xwgg/jssxw/"
+    vendor: "中科院计算技术研究所"
+    tier: 2
+    tag_hint: "研究论文"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.ict.ac.cn/xwgg/jssxw/"
+      list_selector: "#content ul li a"
+      link_regex: "^/xwgg/jssxw/20\\d{4}/t\\d+_\\d+\\.html$"
+      title_selector: ".wztitle"
+      date_selector: ".qtinfo"
+      content_selector: ".trs_editor_view"
+      max_detail_fetches: 5
+
+  # ---------------- 国内省级政府政策文件（2026-12-30 补充适配，11 个省级行政区，T2 全文 AI 过滤） ----------------
+  - id: jiangsu_policy
+    name: "江苏省 · 最新文件（省政府/办公厅文件）"
+    type: html
+    url: "https://www.jiangsu.gov.cn/col/col84242/index.html"
+    vendor: "江苏省人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.jiangsu.gov.cn/col/col84242/index.html"
+      unwrap_cdata: true
+      list_selector: "li a[href*='/art/']"
+      link_regex: "^/art/20\\d{2}/\\d{1,2}/\\d{1,2}/art_\\d+_\\d+\\.html$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".article"
+      max_detail_fetches: 5
+
+  - id: zhejiang_policy
+    enabled: false  # 2026-12-30: GitHub Actions 海外网络抓取失败，暂停用
+    name: "浙江省 · 省政府办公厅文件（其他文件）"
+    type: html
+    url: "https://www.zj.gov.cn/api-gateway/jpaas-publish-server/front/page/build/unit?parseType=bulidstatic&webId=3096&tplSetId=EBRgfk6j0G54FfyEmTf7F&pageType=column&tagId=&editType=null&pageId=1229697834&paramJson=%7B%22pageNo%22%3A1%2C%22pageSize%22%3A20%2C%22search%22%3A%22%7B%7D%22%7D"
+    vendor: "浙江省人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      json_html_path: "data.html"
+      base_url: "https://www.zj.gov.cn"
+      list_selector: "div.fg_list a[href*='/art/']"
+      link_regex: "^/col/col\\d+/art/20\\d{2}/art_[0-9a-f]+\\.html$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".content"
+      max_detail_fetches: 5
+
+  - id: shandong_policy
+    name: "山东省 · 省政府及省政府办公厅文件"
+    type: json_api
+    url: "http://www.shandong.gov.cn/jpaas-jpolicy-console-server/interface/getPolicyByOrgId?orgId=6996bb672f434d0bb82c49a8c1bd6f98,40c399d272694553bb6d38feb5cb4362&validity=&sortKey=publish_date&title=&year=&agencyWord=&issue=&category=&pageNo=1&&pageSize=20"
+    vendor: "山东省人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 20
+    options:
+      method: POST
+      items_path: data.list
+      title_path: title
+      date_path: publishDate
+      id_path: iid
+      author_path: publishUnit
+      url_template: "http://www.shandong.gov.cn/jpaas-jpolicy-web-server/front/info/detail?iid={iid}"
+      score_boost: 10
+
+  - id: henan_policy
+    enabled: false  # 2026-12-30: GitHub Actions 海外网络抓取失败，暂停用
+    name: "河南省 · 政策文件（豫政/豫政办）"
+    type: json_api
+    url: "https://searchapi.henan.gov.cn/open/api/external"
+    vendor: "河南省人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 20
+    options:
+      params:
+        keywords: ""
+        siteId: "4500000001"
+        allKeyword: ""
+        anyKeyword: ""
+        noKeyword: ""
+        searchRange: "-1000"
+        sortType: "200"
+        beginTime: ""
+        endTime: ""
+        pageNumber: "1"
+        pageSize: "20"
+        fileType: "3"
+        year: ""
+        channelMarkId: "45000000010115416542079063,45000000010115416542055799"
+      items_path: data.datas
+      title_path: title
+      content_path: content
+      date_path: pubDate
+      id_path: id
+      author_path: source
+      url_path: selfUrl
+      score_boost: 10
+
+  - id: jiangxi_policy
+    enabled: false  # 2026-12-30: GitHub Actions 海外网络抓取失败，暂停用
+    name: "江西省 · 省政府文件"
+    type: json_api
+    url: "https://www.jiangxi.gov.cn/searchManuscript"
+    vendor: "江西省人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 20
+    options:
+      method: POST
+      body_form:
+        current: "1"
+        pageSize: "20"
+        "channelTreeIds[]": "1750738299950129152"
+        title: ""
+        Contenthtml: ""
+        isSearchHighlight: "false"
+      items_path: data.results
+      title_path: title
+      content_path: content.content
+      date_path: pubDate
+      id_path: id
+      author_path: contentSource
+      url_path: urls.pc
+      url_base: "https://www.jiangxi.gov.cn"
+      score_boost: 10
+
+  - id: guangdong_policy
+    name: "广东省 · 文件库（省政府/办公厅文件）"
+    type: html
+    url: "https://www.gd.gov.cn/zwgk/wjk/index.html"
+    vendor: "广东省人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.gd.gov.cn"
+      list_selector: "div.wjk-rig ul[role=tabpanel] li span.name a"
+      link_regex: "^/zwgk/wjk/qbwj/[a-z]+/content/post_\\d+\\.html$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".content"
+      pdf_link_selector: "a[href$='.pdf']"
+      max_detail_fetches: 5
+
+  - id: guangxi_policy
+    name: "广西 · 政策文件库"
+    type: json_api
+    url: "https://api.so-gov.cn/query/s"
+    vendor: "广西壮族自治区人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 20
+    options:
+      method: POST
+      body_form:
+        siteCode: "4500000123_zck"
+        tab: "e51112c1222af9b93b377335e19ceaf9"
+        page: "1"
+        pageSize: "20"
+        qt: ""
+        sort: "dateDesc"
+      items_path: data.result.search.docs
+      title_path: title
+      content_path: summary
+      date_path: docDate
+      id_path: id
+      author_path: siteLabel.value
+      url_path: url
+      score_boost: 10
+
+  - id: sichuan_policy
+    enabled: false  # 2026-12-30: GitHub Actions 海外网络抓取失败，暂停用
+    name: "四川省 · 政策文件库（省政府/办公厅文件）"
+    type: sc_policy
+    url: "https://www.sc.gov.cn/resource/v1/api/getList"
+    vendor: "四川省人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 20
+    options:
+      key: "szzcwjkey"
+      params:
+        title: ""
+        refNo: ""
+        policyType: ""
+        ectLevel: "1"
+        appID: ""
+        ztClass: ""
+        tsClass: ""
+        validity: ""
+        opeStatus: ""
+        timeRang: ""
+        tagT1: ""
+        tagT2: ""
+        tagT3: ""
+        tagT4: ""
+        tagT5: ""
+        tagT6: ""
+        tagT7: ""
+        tagT8: ""
+        tagT9: ""
+        pageSize: 20
+        pageNum: 1
+        queryQxqt: true
+      title_path: title
+      date_path: pubTime
+      id_path: id
+      author_path: pubOrg
+      url_path: sourceAddress
+      score_boost: 10
+
+  - id: neimenggu_policy
+    enabled: false  # 2026-12-30: GitHub Actions 海外网络抓取失败，暂停用
+    name: "内蒙古 · 政策文件库"
+    type: json_api
+    url: "https://www.nmg.gov.cn/nmsearch/openSearch/zcwjk/getZcList.do"
+    vendor: "内蒙古自治区人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 20
+    options:
+      params:
+        cdesc: ""
+        chnId: ""
+        cityName: ""
+        docno: ""
+        docnotype: ""
+        doctype: "0"
+        keywords: ""
+        pageNum: "1"
+        pageSize: "20"
+        publisher: ""
+        sort: "other"
+        wenzhong: ""
+        zcYear: ""
+        startTime: ""
+        endTime: ""
+        validity: ""
+        bsfwfl: ""
+        position: "1"
+        searchTag: ""
+      items_path: data.data
+      title_path: title
+      content_path: zc_doccontent
+      date_path: docpubtime
+      id_path: docid
+      author_path: publisher
+      url_path: docpuburl
+      score_boost: 10
+
+  - id: heilongjiang_policy
+    name: "黑龙江省 · 省政府文件"
+    type: json_api
+    url: "https://www.hlj.gov.cn/common/search/b9e6fb997e274f05a8f8b0f2b7582a1c"
+    vendor: "黑龙江省人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 20
+    options:
+      params:
+        page: "1"
+        _pageSize: "20"
+        _isAgg: "true"
+        _isJson: "true"
+        _template: "index"
+        _rangeTimeGte: ""
+        _channelName: ""
+      items_path: data.results
+      title_path: title
+      content_path: content
+      date_path: publishedTimeStr
+      id_path: manuscriptId
+      author_path: channelName
+      url_path: url
+      url_base: "https://www.hlj.gov.cn"
+      score_boost: 10
+
+  - id: jilin_policy
+    name: "吉林省 · 政策信息（省政府/办公厅文件）"
+    type: html
+    url: "https://www.jl.gov.cn/zcxx/"
+    vendor: "吉林省人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.jl.gov.cn"
+      allow_subdomains: true
+      list_selector: "div.news_List ul li a"
+      link_regex: "/(?:szfzt/zcfg/swygwj|szf/gkml)/20\\d{4}/t\\d+_\\d+\\.html$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".contents_div"
+      pdf_link_selector: "a[appendix='true'][href$='.pdf']"
+      max_detail_fetches: 5
+
+  # ---------------- 新一线城市政策文件（2026-12-30 新增，T2 全文 AI 过滤） ----------------
+  - id: chengdu_policy
+    enabled: false  # 2026-12-30: GitHub Actions 海外网络抓取失败，暂停用
+    name: "成都市 · 政务服务网政策文件"
+    type: html
+    url: "https://cds.sczwfw.gov.cn/col/col15396/index.html"
+    vendor: "成都市人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://cds.sczwfw.gov.cn"
+      unwrap_cdata: true
+      list_selector: "li.cf a"
+      link_regex: "^/art/20\\d{2}/\\d{1,2}/\\d{1,2}/art_15396_\\d+\\.html$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".zoom"
+      max_detail_fetches: 5
+
+  - id: hangzhou_policy
+    enabled: false  # 2026-12-30: GitHub Actions 海外网络抓取失败，暂停用
+    name: "杭州市 · 市党政文件"
+    type: html
+    url: "https://www.hangzhou.gov.cn/api-gateway/jpaas-publish-server/front/page/build/unit?parseType=bulidstatic&webId=149&tplSetId=LWYUCb5AkzKrVm7WODRpT&pageType=column&tagId=&editType=null&pageId=1345197&paramJson=%7B%22pageNo%22%3A1%2C%22pageSize%22%3A20%2C%22search%22%3A%22%7B%7D%22%7D"
+    vendor: "杭州市人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      json_html_path: "data.html"
+      base_url: "https://www.hangzhou.gov.cn"
+      list_selector: "li.clearfix a[href*='/art/']"
+      link_regex: "^/(?:col/col\\d+/)?art/20\\d{2}/(?:\\d{1,2}/\\d{1,2}/)?art_[0-9a-z_]+\\.html$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".article"
+      max_detail_fetches: 5
+
+  - id: suzhou_policy
+    name: "苏州市 · 全市政策文件库"
+    type: json_api
+    url: "https://www.suzhou.gov.cn/szinf/interfaceZcwjkAll/page"
+    vendor: "苏州市人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 20
+    options:
+      method: POST
+      body_form:
+        page: "1"
+        size: "20"
+      items_path: data.list
+      title_path: title
+      date_path: publishedTimeFormat
+      id_path: id
+      author_path: fbgj
+      url_path: url
+      score_boost: 10
+
+  - id: xian_policy
+    name: "西安市 · 市政府文件"
+    type: html
+    url: "https://www.xa.gov.cn/gk/zcfg/zcwj/xaszfwj/1.html"
+    vendor: "西安市人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.xa.gov.cn"
+      list_selector: "div.table-tr a[title]"
+      link_regex: "^/gk/zcfg/zcwj/xaszfwj/\\d+\\.html$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".article"
+      max_detail_fetches: 5
+
+  - id: nanjing_policy
+    name: "南京市 · 市政府文件"
+    type: html
+    url: "http://www.nanjing.gov.cn/zdgk/214/400/403/index_17989.html"
+    vendor: "南京市人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "http://www.nanjing.gov.cn"
+      list_selector: "ul#result li span.d1 a"
+      link_regex: "^/zdgk/20\\d{4}/t\\d+_\\d+\\.html$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".view"
+      max_detail_fetches: 5
+
+  - id: changsha_policy
+    enabled: false  # 2026-12-30: GitHub Actions 海外网络抓取失败，暂停用
+    name: "长沙市 · 市政府文件"
+    type: html
+    url: "https://www.changsha.gov.cn/zfxxgk/zfwjk/srmzf/"
+    vendor: "长沙市人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.changsha.gov.cn/zfxxgk/zfwjk/srmzf/"
+      list_selector: "ul.wjk-list li p.row2 a"
+      link_regex: "^/zfxxgk/zfwjk/srmzf/20\\d{4}/t\\d+_\\d+\\.html$"
+      content_selector: ".content"
+      max_detail_fetches: 5
+
+  - id: zhengzhou_policy
+    name: "郑州市 · 市政府文件（政务公开平台）"
+    type: html
+    url: "https://public.zhengzhou.gov.cn/?medium=01"
+    vendor: "郑州市人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://public.zhengzhou.gov.cn"
+      list_selector: "a[href*='/D0104X/']"
+      link_regex: "^/D0104X/\\d+\\.jhtml$"
+      date_selector: "i[title='发布日期'] + em"
+      content_selector: ".content-txt"
+      max_detail_fetches: 5
+
+  - id: qingdao_policy
+    enabled: false  # 2026-12-30: GitHub Actions 海外网络抓取失败，暂停用
+    name: "青岛市 · 市政府文件（2026年公文）"
+    type: html
+    url: "http://www.qingdao.gov.cn/zwgk/zdgk/fgwj/zcwj/szfgw/2026/"
+    vendor: "青岛市人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "http://www.qingdao.gov.cn"
+      list_selector: "div.list_box ul li a"
+      link_regex: "^/zwgk/zdgk/fgwj/zcwj/szfgw/20\\d{2}/20\\d{4}/t\\d+_\\d+\\.shtml$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".content_box"
+      max_detail_fetches: 5
+
+  - id: foshan_policy
+    enabled: false  # 2026-12-30: GitHub Actions 海外网络抓取失败，暂停用
+    name: "佛山市 · 市政府规范性文件"
+    type: html
+    url: "https://www.foshan.gov.cn/gfxwj/szfgfxwj/"
+    vendor: "佛山市人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.foshan.gov.cn"
+      list_selector: "a[href*='/content/post_']"
+      link_regex: "^/gfxwj/szfgfxwj/.+/content/post_\\d+\\.html$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".TRS_Editor"
+      max_detail_fetches: 5
+
+  - id: wuhan_policy
+    name: "武汉市 · 规范性文件统一发布平台"
+    type: wuhan_policy
+    url: "https://www.wuhan.gov.cn/gfk/index.jsonp"
+    vendor: "武汉市人民政府"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 20
+    options: { score_boost: 10 }
+
+  # ---------------- 国内企业 / 开源 / 高校补充（2026-12-30 新增） ----------------
+  - id: mindspore_releases
+    name: "华为昇思 MindSpore Releases"
+    type: rss
+    url: "https://github.com/mindspore-ai/mindspore/releases.atom"
+    vendor: "华为"
+    tier: 1
+    tag_hint: "模型发布"
+    max_items_per_run: 3
+    filter:
+      include_title_regex: "^v?\\d+\\.\\d+"
+      min_content_chars: 20
+
+  - id: paddlepaddle_releases
+    name: "飞桨 PaddlePaddle Releases"
+    type: rss
+    url: "https://github.com/PaddlePaddle/Paddle/releases.atom"
+    vendor: "百度"
+    tier: 1
+    tag_hint: "模型发布"
+    max_items_per_run: 3
+    filter:
+      include_title_regex: "^v?\\d+\\.\\d+"
+      min_content_chars: 20
+
+  - id: opencompass_releases
+    name: "OpenCompass Releases"
+    type: rss
+    url: "https://github.com/open-compass/opencompass/releases.atom"
+    vendor: "上海人工智能实验室"
+    tier: 1
+    tag_hint: "模型发布"
+    max_items_per_run: 3
+    filter:
+      include_title_regex: "^v?\\d+\\.\\d+"
+      min_content_chars: 20
+
+  - id: sensetime_news
+    name: "商汤科技 · 新闻中心"
+    type: html
+    url: "https://www.sensetime.com/cn/news"
+    vendor: "商汤科技"
+    tier: 1
+    tag_hint: "模型发布"
+    max_items_per_run: 8
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.sensetime.com"
+      list_selector: "a[href^='/cn/news/']"
+      link_regex: "^/cn/news/[^/?#]+$"
+      content_selector: "article"
+      max_detail_fetches: 8
+
+  - id: thu_news
+    name: "清华大学新闻网"
+    type: html
+    url: "https://www.tsinghua.edu.cn/news.htm"
+    vendor: "清华大学"
+    tier: 2
+    tag_hint: "研究论文"
+    max_items_per_run: 8
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.tsinghua.edu.cn"
+      list_selector: "a[href*='/info/1177/']"
+      link_regex: "^/info/\\d+/\\d+\\.htm$"
+      date_selector: ".sj"
+      content_selector: ".v_news_content"
+      max_detail_fetches: 8
+
+  - id: pku_cfcs_news
+    name: "北京大学前沿计算研究中心 · 新闻动态"
+    type: html
+    url: "https://cfcs.pku.edu.cn/"
+    vendor: "北京大学前沿计算研究中心"
+    tier: 1
+    tag_hint: "研究论文"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://cfcs.pku.edu.cn"
+      list_selector: "a[href*='/news/']"
+      link_regex: "^/news/[0-9a-f]+\\.htm$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".article"
+      max_detail_fetches: 5
+
+  - id: sjtu_sai_news
+    name: "上海交通大学人工智能学院 · 新闻动态"
+    type: html
+    url: "https://sai.sjtu.edu.cn/cn/news/xwdt"
+    vendor: "上海交通大学人工智能学院"
+    tier: 1
+    tag_hint: "研究论文"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://sai.sjtu.edu.cn"
+      list_selector: "a[href*='/cn/show/']"
+      link_regex: "^/cn/show/\\d+$"
+      date_selector: ".newsInfo"
+      content_selector: ".newsInfoCon"
+      max_detail_fetches: 5
+
+  - id: pcl_news
+    name: "鹏城实验室 · 科研进展/新闻"
+    type: html
+    url: "https://www.pcl.ac.cn/"
+    vendor: "鹏城实验室"
+    tier: 1
+    tag_hint: "研究论文"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.pcl.ac.cn"
+      list_selector: "a[href*='/html/943/']"
+      link_regex: "^/html/\\d+/20\\d{2}-\\d{2}-\\d{2}/content-\\d+\\.html$"
+      content_selector: ".article"
+      max_detail_fetches: 5
+
+  - id: most_work
+    name: "科技部 · 工作动态"
+    type: html
+    url: "https://www.most.gov.cn/kjbgz/"
+    vendor: "科学技术部"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.most.gov.cn/kjbgz/"
+      list_selector: "a[href*='t20']"
+      link_regex: "^/kjbgz/20\\d{4}/t\\d+_\\d+\\.html$"
+      content_selector: ".trs_editor_view"
+      max_detail_fetches: 5
+
+  - id: bigai_news
+    name: "北京通用人工智能研究院 BIGAI · 新闻"
+    type: html
+    url: "https://www.bigai.ai/"
+    vendor: "北京通用人工智能研究院"
+    tier: 1
+    tag_hint: "研究论文"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.bigai.ai"
+      list_selector: "a[href*='/blog/news/']"
+      link_regex: "^/blog/news/"
+      date_selector: "meta[property='article:published_time']"
+      content_selector: ".elementor-widget-theme-post-content"
+      max_detail_fetches: 5
+
+  # ---------------- 国内监管部委补充（2026-12-30 新增，jpaas 接口，T2 全文 AI 过滤） ----------------
+  - id: miit_policy
+    name: "工业和信息化部 · 通知"
+    type: html
+    url: "https://www.miit.gov.cn/api-gateway/jpaas-publish-server/front/page/build/unit?parseType=buildstatic&webId=8d828e408d90447786ddbe128d495e9e&tplSetId=209741b2109044b5b7695700b2bec37e&pageType=column&tagId=&editType=null&pageId=3e3ad1a3bec74939890a0d3e54815141&paramJson=%7B%22pageNo%22%3A1%2C%22pageSize%22%3A20%2C%22search%22%3A%22%7B%7D%22%7D"
+    vendor: "工业和信息化部"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      json_html_path: "data.html"
+      base_url: "https://www.miit.gov.cn"
+      list_selector: "li.tsjdboxListLi a[href*='/art/']"
+      link_regex: "^/zwgk/zcwj/wjfb/tz/art/20\\d{2}/art_[0-9a-f]+\\.html$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".cmain"
+      max_detail_fetches: 5
+
+  - id: nrta_policy
+    name: "国家广播电视总局 · 公告公示"
+    type: html
+    url: "https://www.nrta.gov.cn/api-gateway/jpaas-publish-server/front/page/build/unit?parseType=bulidstatic&webId=1&tplSetId=kUG4nE27cuIkcmTGVHUdh&pageType=column&tagId=&editType=null&pageId=113&paramJson=%7B%22pageNo%22%3A1%2C%22pageSize%22%3A20%2C%22search%22%3A%22%7B%7D%22%7D"
+    vendor: "国家广播电视总局"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      json_html_path: "data.html"
+      base_url: "https://www.nrta.gov.cn"
+      list_selector: "li a[href*='/col/col113/art/']"
+      link_regex: "^/col/col113/art/20\\d{2}/art_[0-9a-f]+\\.html$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".zoom"
+      max_detail_fetches: 5
+
+  - id: samr_policy
+    name: "国家市场监督管理总局 · 总局文件"
+    type: html
+    url: "https://www.samr.gov.cn/api-gateway/jpaas-publish-server/front/page/build/unit?parseType=bulidstatic&webId=29e9522dc89d4e088a953d8cede72f4c&tplSetId=5c30fb89ae5e48b9aefe3cdf49853830&pageType=column&tagId=&editType=null&pageId=5a1c443ecf8c471bb9577ba1ae5d2883&paramJson=%7B%22pageNo%22%3A1%2C%22pageSize%22%3A20%2C%22search%22%3A%22%7B%7D%22%7D"
+    vendor: "国家市场监督管理总局"
+    tier: 2
+    tag_hint: "政策监管"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      json_html_path: "data.html"
+      base_url: "https://www.samr.gov.cn"
+      list_selector: "li.nav04Left02_content a[href*='/art/']"
+      link_regex: "^/zw/zfxxgk/fdzdgknr/[a-z0-9]+/art/20\\d{2}/art_[0-9a-f]+\\.html$"
+      date_selector: "meta[name='PubDate']"
+      content_selector: ".Three_xilan_07"
+      max_detail_fetches: 5
+
+  # ---------------- 国内企业/厂商补充（2026-12-30 新增，T1） ----------------
+  - id: zhipu_releases
+    name: "智谱 · 模型与产品发布记录（中文）"
+    type: md_changelog
+    url: "https://docs.bigmodel.cn/cn/update/new-releases.md"
+    vendor: "智谱"
+    tier: 1
+    tag_hint: "模型发布"
+    max_items_per_run: 10
+    options: { score_boost: 10 }
+
+  - id: workbuddy_changelog
+    name: "腾讯 WorkBuddy · 更新日志"
+    type: html
+    url: "https://www.workbuddy.cn/docs/workbuddy/Changelog"
+    vendor: "腾讯"
+    tier: 1
+    tag_hint: "产品更新"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.workbuddy.cn"
+      item_selector: ".VPDoc h2"
+      item_title_selector: "h2"
+      item_section_mode: true
+      max_detail_fetches: 5
+
+  - id: trae_changelog
+    name: "TRAE · 更新日志（中国版）"
+    type: html
+    url: "https://docs.trae.cn/ide_changelog"
+    vendor: "字节跳动"
+    tier: 1
+    tag_hint: "产品更新"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://docs.trae.cn"
+      item_selector: "h2"
+      item_section_mode: true
+      max_detail_fetches: 5
+
+  - id: kling_releases
+    name: "可灵 AI · 更新公告"
+    type: html
+    url: "https://klingai.com/release-note/release-history"
+    vendor: "快手"
+    tier: 1
+    tag_hint: "模型发布"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://klingai.com"
+      item_selector: "div.public-history-list article"
+      item_title_selector: "h2"
+      max_detail_fetches: 5
+
+  - id: unitree_news
+    name: "宇树科技 · 新闻中心"
+    type: html
+    url: "https://www.unitree.com/cn/news"
+    vendor: "宇树科技"
+    tier: 1
+    tag_hint: "模型发布"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.unitree.com"
+      item_selector: "main li"
+      item_title_selector: "p.title"
+      item_link_selector: "a"
+      max_detail_fetches: 5
+
+  - id: agibot_news
+    name: "智元机器人 · 新闻资讯（公司动态）"
+    type: html
+    url: "https://www.agibot.com.cn/news/company"
+    vendor: "智元机器人"
+    tier: 1
+    tag_hint: "模型发布"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.agibot.com.cn"
+      list_selector: "a[href*='/news/company/']"
+      link_regex: "^/news/company/(?:article-)?[a-z0-9-]+$"
+      title_selector: ".article__title, h1"
+      date_selector: "time.article__date"
+      content_selector: "article"
+      max_detail_fetches: 5
+
+  - id: mthreads_news
+    name: "摩尔线程 · 新闻中心"
+    type: html
+    url: "https://www.mthreads.com/news?lang=zh"
+    vendor: "摩尔线程"
+    tier: 1
+    tag_hint: "模型发布"
+    max_items_per_run: 5
+    options: { score_boost: 10 }
+    parser:
+      base_url: "https://www.mthreads.com"
+      list_selector: "a[href*='/news/']"
+      link_regex: "^/news/\\d+$"
+      content_selector: "main"
+      max_detail_fetches: 5
+
+  - id: volc_ark_models
+    name: "火山方舟 · 模型发布公告（含豆包/Seed）"
+    type: html
+    url: "https://docs.volcengine.com/docs/ark/model-release-announcement?lang=zh"
+    vendor: "字节跳动"
+    tier: 1
+    tag_hint: "模型发布"
+    max_items_per_run: 1
+    options: { score_boost: 10 }
+    parser:
+      content_selector: ".volc-doceditor"
+
+  - id: volc_ark_updates
+    name: "火山方舟 · 产品更新公告"
+    type: html
+    url: "https://docs.volcengine.com/docs/ark/product-update-announcements?lang=zh"
+    vendor: "字节跳动"
+    tier: 1
+    tag_hint: "产品更新"
+    max_items_per_run: 1
+    options: { score_boost: 10 }
+    parser:
+      content_selector: ".volc-doceditor"
+
+  - id: modelscope_articles
+    name: "ModelScope 魔搭 · 文章/博客"
+    type: json_api
+    url: "https://www.modelscope.cn/api/v1/articles"
+    vendor: "ModelScope 魔搭"
+    tier: 2
+    tag_hint: "模型发布"
+    max_items_per_run: 10
+    options:
+      params:
+        PageSize: "30"
+        PageNumber: "1"
+      items_path: Data.Articles
+      title_path: Title
+      content_path: Desc
+      date_path: GmtPublished
+      id_path: Id
+      url_path: Url
+      url_template: "https://www.modelscope.cn/learn/{Id}"
+      score_boost: 10

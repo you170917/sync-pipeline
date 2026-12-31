@@ -1,0 +1,498 @@
+# 管线阈值与打分参数（见详案 4.6 / 4.7）
+scoring:
+  weights:
+    tier: 0.40
+    engagement: 0.20
+    keyword: 0.20
+    vendor: 0.10
+    freshness: 0.10
+  threshold: 45          # 分数 >= 阈值才进入 AI 摘要
+  global_max_per_run: 60 # 单轮全局上限（防 LLM 账单失控）
+  freshness_full_hours: 2
+  freshness_zero_hours: 48
+
+engagement:
+  hn_points: 500
+  hf_likes: 500
+  gh_stars_today: 500
+
+# 关注厂商（命中来源 vendor 或标题/正文关键词时 vendor_signal=1）
+watched_vendors:
+  - OpenAI
+  - Anthropic
+  - Google
+  - DeepMind
+  - DeepSeek
+  - MiniMax
+  - xAI
+  - Grok
+  - Z.ai
+  - Zhipu
+  - GLM
+  - Qwen
+  - Alibaba
+  - Claude
+  - Gemini
+  - GPT
+  - Cursor
+  - Perplexity
+  - Kimi
+  - Moonshot
+  - ElevenLabs
+  - Runway
+  - Suno
+  - Ollama
+  - Hugging Face
+  - GitHub
+  - Meta
+  - Mistral
+  - Vercel
+  - OpenCode
+  - Pi
+  - Cohere
+  - ByteDance Seed
+  - ByteDance
+  - Doubao
+  - 豆包
+  - Black Forest Labs
+  - FLUX
+  - Sakana AI
+  - StepFun
+  - 阶跃星辰
+  - AI21
+  - Jamba
+  - LG AI Research
+  - EXAONE
+  - Thinking Machines
+  - Inkling
+  - Tinker
+  - Cognition
+  - Devin
+  - SWE
+  - Kyutai
+  - Moshi
+  - Tencent Hunyuan
+  - 腾讯混元
+  - 混元
+  - TypeSafe AI
+  - JEV
+  - Xiaomi MiMo
+  - MiMo
+  - 小米
+  - 字节跳动
+  # 视觉 / 语音 / 小模型 / 行业应用（2026-12-23 新增）
+  - Ultralytics
+  - YOLO
+  - Roboflow
+  - PaddlePaddle
+  - PaddleOCR
+  - OpenVINO
+  - Anomalib
+  - IBM
+  - Docling
+  - OpenDataLab
+  - MinerU
+  - MONAI
+  - FunASR
+  - ModelScope
+  - ggml
+  - whisper.cpp
+  - Ai2
+  - Allen Institute
+  - Molmo
+  - OLMo
+  - Liquid AI
+  - LFM
+  - Microsoft Research
+  - Microsoft
+  - Apple
+  - NVIDIA
+  - Nemotron
+  - Jetson
+  - OpenBMB
+  - MiniCPM
+  - LeRobot
+  - Nixtla
+  - Prior Labs
+  - TabPFN
+  # 机器学习 / 深度学习框架与工具（2026-12-24 新增）
+  - PyTorch
+  - TensorFlow
+  - OpenCV
+  - LangChain
+  - LangGraph
+  - vLLM
+  - llama.cpp
+  - ggml
+  - BAIR
+  - MIT
+  - The Decoder
+  - Ars Technica
+  - MarkTechPost
+  - KDnuggets
+  - MachineLearningMastery
+  - Claude Skills
+  - Agent Skills
+  # 高频 AI 媒体 / 工程博客 / 研究账号（2026-12-25 新增）
+  - Artificial Analysis
+  - SiliconANGLE
+  - InfoQ
+  - Databricks
+  - TLDR
+  - Cloudflare
+  - Amazon Science
+  - AWS
+  - Simon Willison
+  - Min Choi
+  - swyx
+  - Aran Komatsuzaki
+  - Jason Wei
+  # 大模型服务平台 / AI Agent 工具 / 开发工具（2026-12-29 新增）
+  - OpenRouter
+  - Alibaba Cloud Bailian
+  - 阿里云百炼
+  - 百炼
+  - SiliconFlow
+  - 硅基流动
+  - ModelScope
+  - 魔搭
+  - Antigravity
+  - Grok Build
+  - ChatGPT
+  - Gemini CLI
+  - T3 Code
+  - Orca
+  - CC Switch
+  - Magpie
+  - three.js
+  # 一线专家 / 企业家 / 资深工程师 X 账号（2026-12-29 新增）
+  - AMI Labs
+  - AMD
+  - Discovery Loop
+  - Keen Technologies
+  - 01.AI
+  - You.com
+  - Qualcomm
+  - OpenClaw
+  - Earendil
+  - LlamaIndex
+  - NVIDIA
+
+# AI 相关性硬过滤（source tier <= skip_filter_tier_max 的官方源直接跳过此过滤）
+ai_filter:
+  skip_filter_tier_max: 1
+  max_age_days: 7        # 早于 N 天的条目不进入信息流
+  scan_chars: 5000       # AI 相关性判定扫描正文上限（政策长文常在正文中后段才提到 AI）
+  keywords:
+    - ai
+    - llm
+    - gpt
+    - openai
+    - anthropic
+    - claude
+    - gemini
+    - deepmind
+    - deepseek
+    - qwen
+    - minimax
+    - xai
+    - grok
+    - glm
+    - zhipu
+    - model
+    - models
+    - agent
+    - agents
+    - rag
+    - diffusion
+    - transformer
+    - machine learning
+    - neural
+    - huggingface
+    - benchmark
+    - inference
+    - training
+    - multimodal
+    - reasoning
+    - open-source
+    - open source
+    - chatbot
+    - token
+    - tokens
+    - cursor
+    - copilot
+    - codex
+    - claude code
+    - perplexity
+    - kimi
+    - ollama
+    - mcp
+    - elevenlabs
+    - runway
+    - suno
+    - hugging face
+    - huggingface
+    - cohere
+    - command
+    - aya
+    - seed
+    - bytedance
+    - doubao
+    - flux
+    - black forest labs
+    - sakana
+    - stepfun
+    - ai21
+    - jamba
+    - exaone
+    - thinking machines
+    - inkling
+    - tinker
+    - cognition
+    - devin
+    - swe
+    - kyutai
+    - moshi
+    - hunyuan
+    - typesafe
+    - jev
+    - mimo
+    - xiaomi
+    - 大模型
+    - 模型
+    - 人工智能
+    - 混元
+    - 阶跃星辰
+    - 字节跳动
+    - 小米
+    # 非 LLM 视觉 / 语音 / 小模型 / 行业应用关键词
+    - vision
+    - computer vision
+    - object detection
+    - segmentation
+    - image segmentation
+    - ocr
+    - document parsing
+    - yolo
+    - sam
+    - dino
+    - vlm
+    - vision-language
+    - small language model
+    - slm
+    - on-device
+    - edge ai
+    - quantization
+    - distillation
+    - speech
+    - asr
+    - tts
+    - whisper
+    - audio
+    - robotics
+    - robot
+    - anomaly detection
+    - medical imaging
+    - time series
+    - forecasting
+    - tabular
+    - monai
+    - ultralytics
+    - roboflow
+    - paddleocr
+    - funasr
+    - minicpm
+    - molmo
+    - nemotron
+    - liquid ai
+    - lerobot
+    # 机器学习 / 深度学习框架与技能生态（2026-12-24 新增）
+    - deep learning
+    - pytorch
+    - tensorflow
+    - tensorflow lite
+    - litert
+    - opencv
+    - langchain
+    - langgraph
+    - llama.cpp
+    - ggml
+    - vllm
+    - transformers
+    - skills
+    - skill
+    - claude skills
+    - agent skills
+    - onnx
+    # 评测 / Agent 工程（2026-12-25）
+    - evaluation
+    - evals
+    - leaderboard
+    - arena
+    - agentic
+    - coding agent
+    - context engineering
+    - harness
+    # 大模型服务平台 / AI Agent 工具 / 开发工具（2026-12-29 新增）
+    - openrouter
+    - bailian
+    - 百炼
+    - siliconflow
+    - 硅基流动
+    - modelscope
+    - 魔搭
+    - antigravity
+    - grok build
+    - gemini cli
+    - t3 code
+    - cc switch
+    - ccswitch
+    - magpie
+    - three.js
+    - threejs
+    # 国内政策 / 高校科研（2026-12-30）：正文级 AI 关键词（标题无“人工智能”也算）
+    - 算力
+    - 智算
+    - 智能体
+    - 具身智能
+    - 人形机器人
+    - 生成式
+    - aigc
+    - 算法
+    - 机器学习
+    - 深度学习
+    - 智能经济
+    - 智能网联
+    - 智能制造
+
+# 短内容 / 无具体含义信息过滤（在 hard_filter 阶段执行，计入 dropped.too_short）
+# 有效字符数：去除 URL、@提及、#话题、emoji/符号与标点后的字母/数字/中文数量
+quality_filter:
+  min_content_chars: 12            # 所有信源：有效正文 < 12 字符直接丢弃
+  x_abs_min_content_chars: 18      # X 账号：有效正文 < 18 字符一律丢弃（即使命中关键词）
+  x_min_content_chars: 40          # X 账号：有效正文 < 40 且未命中 AI 关键词/关注厂商时丢弃
+
+# 高信号词（命中越多 keyword_signal 越高）
+high_signal_keywords:
+  - 发布
+  - 开源
+  - 融资
+  - 收购
+  - 泄露
+  - 突破
+  - 参数
+  - 上线
+  - 降价
+  - 基准
+  - release
+  - releases
+  - launching
+  - launch
+  - introduces
+  - open-source
+  - open source
+  - funding
+  - raises
+  - acquires
+  - acquisition
+  - benchmark
+  - breakthrough
+  - parameter
+  - parameters
+  - pricing
+  - available
+  - preview
+  - update
+  - 更新
+  - changelog
+  - agent
+  - agents
+  - mcp
+  - vision
+  - computer vision
+  - detection
+  - segmentation
+  - ocr
+  - speech
+  - robotics
+  - on-device
+  - open weights
+  - open-weight
+  - sota
+  - skills
+  # 大模型服务平台 / AI Agent 工具 / 开发工具（2026-12-29 新增）
+  - openrouter
+  - siliconflow
+  - modelscope
+  - antigravity
+  - grok build
+  - gemini cli
+  - t3 code
+  - cc switch
+  - magpie
+  - three.js
+  - skill
+  - opencv
+  - pytorch
+  - tensorflow
+  - langchain
+  - langgraph
+  - llama.cpp
+  - vllm
+  - deep learning
+  - evaluation
+  - evals
+  - leaderboard
+  - agentic
+  - coding agent
+  - context engineering
+  # 国内政策 / 高校科研（2026-12-30）
+  - 人工智能
+  - 大模型
+  - 算力
+  - 智能体
+  - 具身智能
+  - 人形机器人
+  - 规划
+  - 实施方案
+  - 行动计划
+  - 意见
+  - 通知
+  - 研究
+  - 进展
+  - 成果
+  - 论文
+
+llm:
+  concurrency: 5
+  timeout_sec: 90
+  json_mode: true
+  prompt_version: v5
+  # 跨语言/跨事件 LLM 同事件判定
+  llm_dedup:
+    enabled: true
+    max_pairs: 30
+    confidence_threshold: 0.7
+    time_window_hours: 48
+
+# S2.5 正文补全：正文过短的条目抓取原文/README，供长摘要与话题正文使用
+enrichment:
+  enabled: true
+  min_content_chars: 500
+  max_chars: 5000
+  timeout_sec: 8
+  max_workers: 8
+  max_fetches_per_run: 60
+  github_readme: true
+  hf_readme: true
+
+http:
+  user_agent: "Mozilla/5.0 (compatible; FeedBot/1.0)"
+  timeout_sec: 20
+  max_workers: 6
+  # 反爬：随机浏览器请求头；被 403/429/503/Cloudflare 验证页拦截时先 curl_cffi 指纹回退，
+  # HTML 类请求再允许 Playwright 无头浏览器渲染回退（需安装 playwright + chromium）
+  random_headers: true
+  curl_fallback: true
+  browser_fallback: true
+  browser_timeout_sec: 30
