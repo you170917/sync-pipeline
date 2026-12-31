@@ -11,7 +11,7 @@ version: 1
 
 defaults:
   enabled: true
-  fetch_interval_min: 60
+  fetch_interval_min: 10
   timeout_sec: 20
   max_items_per_run: 20
 

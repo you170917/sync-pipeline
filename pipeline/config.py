@@ -91,7 +91,7 @@ class SourceConfig(BaseModel):
     identity: str = ""
     tier: int = 2
     enabled: bool = True
-    fetch_interval_min: int = 60
+    fetch_interval_min: int = 10
     max_items_per_run: int = 20
     timeout_sec: int = 20
     tag_hint: str | None = None

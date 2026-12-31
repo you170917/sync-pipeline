@@ -5,7 +5,7 @@
 // 内部（Bearer INTERNAL_TOKEN）：/api/internal/sources/sync, /api/internal/items/batch,
 //   /api/internal/items/recent, /api/internal/runs, /api/internal/source-health, /api/internal/purge-cache
 // 管理（Bearer ADMIN_TOKEN）：/api/admin/sources[/:id]
-// 定时备份触发：Worker Cron 在每小时 :10/:40 检查 GitHub Actions 最近 50 分钟是否运行，超时则 workflow_dispatch
+// 定时备份触发：Worker Cron 每 10 分钟（:05/:15/...）检查 GitHub Actions 最近 9 分钟是否运行，超时则 workflow_dispatch
 //   （需 Secrets 配置 GITHUB_DISPATCH_TOKEN，未配置时自动跳过）
 
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8" };
@@ -761,7 +761,7 @@ async function handleScheduled(env) {
     "X-GitHub-Api-Version": "2022-11-28",
   };
   try {
-    // 过去 40 分钟内已有运行记录则不重复触发（GitHub 计划任务每 30 分钟一次；Worker 在 :20/:50 错峰检查兜底）
+    // 过去 9 分钟内已有运行记录则不重复触发（GitHub 计划任务每 10 分钟一次；Worker 在 :05/:15/... 错峰检查兜底）
     const runsResp = await fetch(
       `https://api.github.com/repos/${repo}/actions/workflows/${workflow}/runs?per_page=10`,
       { headers }
@@ -771,7 +771,7 @@ async function handleScheduled(env) {
       const now = Date.now();
       const recent = (data.workflow_runs || []).some((r) => {
         const created = Date.parse(r.created_at || "");
-        return Number.isFinite(created) && now - created < 40 * 60 * 1000;
+        return Number.isFinite(created) && now - created < 9 * 60 * 1000;
       });
       if (recent) return;
     } else if (runsResp.status === 401 || runsResp.status === 403) {

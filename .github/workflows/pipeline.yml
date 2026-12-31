@@ -2,10 +2,10 @@ name: sync-pipeline
 
 on:
   schedule:
-    # 每 30 分钟触发一次检查：管线内按 fetch_interval_min 判定到期来源
-    # （网站/API 源 60 分钟抓取一次，X 源 120 分钟抓取一次）；无到期信源时直接跳过不写库。
-    # GitHub 定时任务可能延迟/丢弃，Worker Cron 在 :20/:50 检查最近 40 分钟是否运行兜底。
-    - cron: "5,35 * * * *"
+    # 每 10 分钟触发一次检查：管线内按 fetch_interval_min 判定到期来源
+    # （网站/API 源 10 分钟抓取一次，X 源 120 分钟抓取一次）；无到期信源时直接跳过不写库。
+    # GitHub 定时任务可能延迟/丢弃，Worker Cron 在 :05/:15/... 检查最近 9 分钟是否运行兜底。
+    - cron: "*/10 * * * *"
   workflow_dispatch:
     inputs:
       source:

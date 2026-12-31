@@ -8,11 +8,11 @@ binding = "DB"
 database_name = "ai-daily"
 database_id = "7da4cb36-5cd9-414e-9714-4c2cbf77aa99"
 
-# 每 30 分钟（:20/:50）检查 GitHub Actions 最近 40 分钟是否运行，超时则 workflow_dispatch 兜底
-# 对应 GitHub pipeline 计划任务每 30 分钟触发一次（管线内网站源 60 分钟、X 源 120 分钟到期判定）
+# 每 10 分钟（:05/:15/.../:55）检查 GitHub Actions 最近 9 分钟是否运行，超时则 workflow_dispatch 兜底
+# 对应 GitHub pipeline 计划任务每 10 分钟触发一次（管线内网站源 10 分钟、X 源 120 分钟到期判定）
 # 需先配置 Secret：GITHUB_DISPATCH_TOKEN（细粒度 PAT，Actions: read/write）
 [triggers]
-crons = ["20,50 * * * *"]
+crons = ["5-55/10 * * * *"]
 
 # 公网接口按客户端 IP 限流（Pages Function 通过 X-GW-Client-IP 转发真实 IP）
 # 使用 SQLite-backed Durable Object 做全局精确计数（Workers Rate Limiting binding 为近似值，可能出现整段窗口不拦截）
