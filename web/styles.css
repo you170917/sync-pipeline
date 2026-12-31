@@ -177,7 +177,9 @@ body.detail-mode .topbar-inner { max-width: var(--detail-max); }
   font-weight: 600;
   letter-spacing: .025em;
   white-space: normal;
-  word-break: break-all;
+  word-break: normal;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
   overflow-wrap: anywhere;
   text-align: justify;
   text-justify: inter-ideograph;
@@ -192,7 +194,9 @@ body.detail-mode .topbar-inner { max-width: var(--detail-max); }
   letter-spacing: .03em;
   color: var(--text);
   white-space: normal;
-  word-break: break-all;
+  word-break: normal;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
   overflow-wrap: anywhere;
   text-align: justify;
   text-justify: inter-ideograph;
@@ -272,7 +276,9 @@ body.detail-mode .topbar-inner { max-width: var(--detail-max); }
   line-height: 1.52;
   font-weight: 600;
   letter-spacing: .025em;
-  word-break: break-all;
+  word-break: normal;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
   overflow-wrap: anywhere;
   text-align: justify;
   text-justify: inter-ideograph;
@@ -291,7 +297,9 @@ body.detail-mode .topbar-inner { max-width: var(--detail-max); }
   letter-spacing: .02em;
   color: var(--text);
   white-space: pre-wrap;
-  word-break: break-all;
+  word-break: normal;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
   overflow-wrap: anywhere;
   text-align: justify;
   text-justify: inter-ideograph;
@@ -408,7 +416,9 @@ body.detail-mode .topbar-inner { max-width: var(--detail-max); }
 .timeline-link {
   display: block;
   font-size: 15.5px; line-height: 1.6; color: var(--text-2);
-  word-break: break-all;
+  word-break: normal;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
   overflow-wrap: anywhere;
 }
 .timeline-link:hover { color: var(--accent); }
