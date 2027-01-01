@@ -216,6 +216,22 @@
     });
   }
 
+  // toBlob 不可用或失败时，用 data URL 还原出 Blob（下载与系统分享都依赖 Blob）
+  function dataUrlToBlob(dataUrl) {
+    if (!dataUrl) return null;
+    try {
+      const parts = String(dataUrl).split(",");
+      if (parts.length < 2) return null;
+      const mime = (parts[0].match(/:(.*?);/) || [])[1] || "image/png";
+      const bin = atob(parts[1]);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new Blob([bytes], { type: mime });
+    } catch {
+      return null;
+    }
+  }
+
   function setPosterReady(ready) {
     if (posterLoading) posterLoading.hidden = ready;
     if (posterSave) posterSave.disabled = !ready;
@@ -286,8 +302,21 @@
     }
   }
 
+  // 手机浏览器（Safari/Chrome/国产内核）对 <a download> + blob: URL 支持最好，
+  // data: URL 的下载在多数手机浏览器上会被静默拦截（点了没反应），只作为兜底
+  function downloadBlobPoster(filename) {
+    const blob = state.poster.blob;
+    if (!blob) return false;
+    try {
+      triggerDownload(URL.createObjectURL(blob), filename);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   function touchDownloadFallback(filename) {
-    const ok = downloadDataPoster(filename);
+    const ok = downloadBlobPoster(filename) || downloadDataPoster(filename);
     showToast(ok ? DOWNLOAD_FALLBACK_TIP : LONG_PRESS_TIP);
   }
 
@@ -446,29 +475,45 @@
       closePoster();
       return;
     }
-    // 预览使用 data URL 而非 blob: URL——微信/QQ 等内置浏览器无法对 blob 图片长按保存
-    // （提示“保存图片到手机失败”），data URL 图片可正常长按保存
     let dataUrl = "";
     try {
       dataUrl = posterCanvas.toDataURL("image/png");
     } catch {
       dataUrl = "";
     }
+    // Blob 必须和预览图一起就绪后才启用按钮：系统分享面板、
+    // blob 下载都依赖它，若异步滞后会出现“点了没反应”
+    const blob = (await canvasToBlob(posterCanvas)) || dataUrlToBlob(dataUrl);
     if (rid !== state.poster.renderId || !state.poster.open) return;
-    if (!dataUrl || !posterImg) {
+    if (!posterImg || (!dataUrl && !blob)) {
       showToast("海报生成失败，请稍后重试");
       closePoster();
       return;
     }
     state.poster.dataUrl = dataUrl;
-    posterImg.src = dataUrl;
+    state.poster.blob = blob;
+    // 预览图地址按环境区分：
+    // - 微信/QQ 内置浏览器无法长按保存 blob 图片（提示“保存图片到手机失败”），用 data URL
+    // - 普通手机浏览器无法长按保存 data URL 图片（长按无反应），用 blob URL
+    const preferData = isInAppWeChatOrQQ() && !!dataUrl;
+    let src = "";
+    if (blob && !preferData) {
+      state.poster.blobUrl = URL.createObjectURL(blob);
+      src = state.poster.blobUrl;
+    } else if (dataUrl) {
+      src = dataUrl;
+    } else if (blob) {
+      state.poster.blobUrl = URL.createObjectURL(blob);
+      src = state.poster.blobUrl;
+    }
+    if (!src) {
+      showToast("海报生成失败，请稍后重试");
+      closePoster();
+      return;
+    }
+    posterImg.src = src;
     posterImg.hidden = false;
     setPosterReady(true);
-    // 系统分享面板需要 File/Blob，异步生成，不阻塞海报预览
-    canvasToBlob(posterCanvas).then((blob) => {
-      if (!blob || rid !== state.poster.renderId || !state.poster.open) return;
-      state.poster.blob = blob;
-    });
   }
 
   function footerHtml() {
