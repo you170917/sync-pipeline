@@ -1,17 +1,20 @@
 // API Worker（plain ES module，无第三方依赖）
-// 公开：/api/news, /api/news/:public_id, /api/tags, /api/health
-//   其中 /api/news*、/api/tags 仅接受 Pages Function 代理请求（X-GW-Token == PROXY_TOKEN），
+// 公开：/api/news, /api/news/:public_id, /api/tags, /api/health, /api/poster[/:id]
+//   其中 /api/news*、/api/tags、/api/poster* 仅接受 Pages Function 代理请求（X-GW-Token == PROXY_TOKEN），
 //   并按客户端 IP 做 Durable Object 全局限流；不再返回通配 CORS。
 // 内部（Bearer INTERNAL_TOKEN）：/api/internal/sources/sync, /api/internal/items/batch,
 //   /api/internal/items/recent, /api/internal/runs, /api/internal/source-health, /api/internal/purge-cache
 // 管理（Bearer ADMIN_TOKEN）：/api/admin/sources[/:id]
 // 定时备份触发：Worker Cron 每 10 分钟（:05/:15/...）检查 GitHub Actions 最近 9 分钟是否运行，超时则 workflow_dispatch
-//   （需 Secrets 配置 GITHUB_DISPATCH_TOKEN，未配置时自动跳过）
+//   （需 Secrets 配置 GITHUB_DISPATCH_TOKEN，未配置时自动跳过）；同时清理过期分享海报（posters 表）
 
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8" };
 const SOURCE_TYPES = ["rss", "html", "hn", "github_trending", "huggingface", "x_account"];
 const SOURCE_ID_RE = /^[a-z0-9_]+$/;
 const PUBLIC_ID_RE = /^[0-9a-f]{16}$/;
+const POSTER_MAX_BYTES = 1024 * 1024; // 上传单张海报上限 1MB（base64 后约 1.37MB）
+const POSTER_TTL_MS = 7 * 24 * 3600 * 1000; // 海报保留 7 天，由 Cron 清理
+const POSTER_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,59}$/;
 
 function json(data, status = 200, extra = {}) {
   return new Response(JSON.stringify(data), { status, headers: { ...JSON_HEADERS, ...extra } });
@@ -788,6 +791,108 @@ async function handleAdminSources(request, env, url, sourceId) {
   return errorResp("METHOD_NOT_ALLOWED", "PATCH/DELETE only", 405);
 }
 
+// ------------------------------------------------------------------ share poster hosting
+
+const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+function bytesToBase64(buf) {
+  const bytes = new Uint8Array(buf);
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+function base64ToBytes(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+function isPngBytes(bytes) {
+  if (!bytes || bytes.length < 8) return false;
+  for (let i = 0; i < 8; i++) if (bytes[i] !== PNG_MAGIC[i]) return false;
+  return true;
+}
+
+function isJpegBytes(bytes) {
+  return !!bytes && bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+}
+
+// POST /api/poster：接收前端 canvas 生成的海报（PNG/JPEG 原始二进制），存入 D1 并返回短链 id。
+// 夸克/UC 等浏览器无法长按保存 blob:/data: 图片、也不认 <a download>，需要真实 http(s) 地址。
+async function handlePosterUpload(request, env) {
+  if (request.method !== "POST") return errorResp("METHOD_NOT_ALLOWED", "POST only", 405);
+  if (!(await allowRequest(env, "poster_upload", clientIpOf(request), 12, 60))) return rateLimitedResp();
+  const ct = (request.headers.get("content-type") || "").toLowerCase();
+  if (!ct.startsWith("image/png") && !ct.startsWith("image/jpeg")) {
+    return errorResp("UNSUPPORTED_MEDIA_TYPE", "content-type must be image/png or image/jpeg", 415);
+  }
+  const declared = Number(request.headers.get("content-length") || 0);
+  if (declared > POSTER_MAX_BYTES) return errorResp("PAYLOAD_TOO_LARGE", "poster too large", 413);
+  let buf;
+  try {
+    buf = await request.arrayBuffer();
+  } catch {
+    return errorResp("BAD_REQUEST", "cannot read body", 400);
+  }
+  if (!buf || buf.byteLength < 64) return errorResp("BAD_REQUEST", "empty poster", 400);
+  if (buf.byteLength > POSTER_MAX_BYTES) return errorResp("PAYLOAD_TOO_LARGE", "poster too large", 413);
+  const bytes = new Uint8Array(buf);
+  if (!isPngBytes(bytes) && !isJpegBytes(bytes)) {
+    return errorResp("UNSUPPORTED_MEDIA_TYPE", "body must be a png or jpeg image", 415);
+  }
+  const id = newPublicId();
+  await env.DB.prepare("INSERT INTO posters (id, data, created_at) VALUES (?, ?, ?)")
+    .bind(id, bytesToBase64(bytes), Date.now())
+    .run();
+  return json({ ok: true, id, url: `/api/poster/${id}` });
+}
+
+// GET /api/poster/:id[?download=1&name=xxx.png]：返回海报图片；?download=1 时加 attachment 响应头
+async function handlePosterGet(request, env, url, id) {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return errorResp("METHOD_NOT_ALLOWED", "GET only", 405);
+  }
+  if (!PUBLIC_ID_RE.test(id)) return errorResp("NOT_FOUND", "poster not found", 404);
+  if (!(await allowRequest(env, "poster_get", clientIpOf(request), 120, 60))) return rateLimitedResp();
+  const row = await env.DB.prepare("SELECT data, created_at FROM posters WHERE id = ?").bind(id).first();
+  if (!row || Date.now() - Number(row.created_at || 0) > POSTER_TTL_MS) {
+    return errorResp("NOT_FOUND", "poster not found", 404);
+  }
+  let bytes;
+  try {
+    bytes = base64ToBytes(row.data);
+  } catch {
+    return errorResp("INTERNAL_ERROR", "poster decode failed", 500);
+  }
+  const png = isPngBytes(bytes);
+  const jpeg = !png && isJpegBytes(bytes);
+  if (!png && !jpeg) return errorResp("INTERNAL_ERROR", "poster corrupted", 500);
+  const download = url.searchParams.get("download") === "1";
+  const rawName = url.searchParams.get("name") || "";
+  let filename = rawName && POSTER_NAME_RE.test(rawName) ? rawName : png ? "ai-daily-poster.png" : "ai-daily-poster.jpg";
+  const headers = {
+    "content-type": png ? "image/png" : "image/jpeg",
+    "content-length": String(bytes.byteLength),
+    "cache-control": "public, max-age=604800, immutable",
+    "x-content-type-options": "nosniff",
+    "content-disposition": `${download ? "attachment" : "inline"}; filename="${filename}"`,
+  };
+  return new Response(request.method === "HEAD" ? null : bytes, { status: 200, headers });
+}
+
+async function cleanupPosters(env) {
+  try {
+    await env.DB.prepare("DELETE FROM posters WHERE created_at < ?").bind(Date.now() - POSTER_TTL_MS).run();
+  } catch {
+    /* 清理失败不影响其他定时任务 */
+  }
+}
+
 // ------------------------------------------------------------------ cron fallback
 
 async function handleScheduled(env) {
@@ -835,6 +940,7 @@ async function handleScheduled(env) {
 
 export default {
   async scheduled(controller, env, ctx) {
+    ctx.waitUntil(cleanupPosters(env));
     ctx.waitUntil(handleScheduled(env));
   },
 
@@ -847,7 +953,13 @@ export default {
         return json({ ok: true, service: "ai-daily-api", time: new Date().toISOString() });
       }
       // 公网数据接口只接受 Pages Function 代理（同源前端），拒绝直连 Worker 与跨站 CORS
-      if (path === "/api/news" || path.startsWith("/api/news/") || path === "/api/tags") {
+      if (
+        path === "/api/news" ||
+        path.startsWith("/api/news/") ||
+        path === "/api/tags" ||
+        path === "/api/poster" ||
+        path.startsWith("/api/poster/")
+      ) {
         if (!checkProxyToken(request, env)) return errorResp("FORBIDDEN", "forbidden", 403);
       }
       if (path === "/api/news") return await handleNewsList(request, env, ctx, url);
@@ -856,6 +968,11 @@ export default {
         return await handleNewsDetail(request, env, ctx, url, id);
       }
       if (path === "/api/tags") return await handleTags(request, env, ctx, url);
+      if (path === "/api/poster") return await handlePosterUpload(request, env);
+      if (path.startsWith("/api/poster/")) {
+        const id = decodeURIComponent(path.slice("/api/poster/".length));
+        return await handlePosterGet(request, env, url, id);
+      }
 
       if (path.startsWith("/api/internal/")) {
         if (!checkBearer(request, env, "INTERNAL_TOKEN")) {

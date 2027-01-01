@@ -496,8 +496,6 @@ body.poster-open { overflow: hidden; }
 .poster-stage canvas[hidden],
 .poster-stage img[hidden] { display: none; }
 .poster-stage img {
-  -webkit-user-select: none;
-  user-select: none;
   -webkit-touch-callout: default;
   touch-action: pan-y pinch-zoom;
 }

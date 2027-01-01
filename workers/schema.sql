@@ -100,3 +100,12 @@ CREATE TABLE IF NOT EXISTS source_audit (
   actor TEXT,
   created_at TEXT NOT NULL
 );
+
+-- 分享海报临时托管（夸克/UC 等浏览器无法保存 blob:/data: 图片，需真实 http(s) 地址）
+-- data 为 PNG/JPEG 的 base64；7 天后由 Worker Cron 自动清理
+CREATE TABLE IF NOT EXISTS posters (
+  id TEXT PRIMARY KEY,
+  data TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_posters_created ON posters(created_at);
