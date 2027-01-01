@@ -345,8 +345,10 @@ async function handleSourcesSync(request, env) {
   if (!sources) return errorResp("BAD_REQUEST", "body.sources[] is required");
 
   const now = new Date().toISOString();
-  const existing = await env.DB.prepare("SELECT id FROM sources WHERE origin = 'yaml'").all();
-  const existingIds = new Set((existing.results || []).map((r) => r.id));
+  const existing = await env.DB.prepare(
+    "SELECT id, name, type, enabled, config_json, override_status FROM sources WHERE origin = 'yaml'"
+  ).all();
+  const existingById = new Map((existing.results || []).map((r) => [r.id, r]));
   const incomingIds = new Set(sources.map((s) => s && s.id).filter(Boolean));
 
   const stmts = [];
@@ -354,6 +356,17 @@ async function handleSourcesSync(request, env) {
     if (!s || !s.id) continue;
     const configJson = JSON.stringify(s);
     const enabled = s.enabled === false ? 0 : 1;
+    // 配置未变化则跳过写入，避免每次管线运行都全量 upsert 所有信源（D1 rows_written 限额）
+    const prev = existingById.get(s.id);
+    if (
+      prev &&
+      prev.name === (s.name || s.id) &&
+      prev.type === (s.type || "") &&
+      Number(prev.enabled) === enabled &&
+      prev.config_json === configJson
+    ) {
+      continue;
+    }
     stmts.push(
       env.DB.prepare(
         `INSERT INTO sources (id, name, type, origin, config_json, enabled, health, consecutive_failures, config_updated_at, updated_at, updated_by)
@@ -365,8 +378,8 @@ async function handleSourcesSync(request, env) {
       ).bind(s.id, s.name || s.id, s.type || "", configJson, enabled, now, now)
     );
   }
-  for (const id of existingIds) {
-    if (!incomingIds.has(id)) {
+  for (const [id, prev] of existingById) {
+    if (!incomingIds.has(id) && prev.override_status !== "deleted") {
       stmts.push(
         env.DB.prepare(
           "UPDATE sources SET override_status = 'deleted', updated_at = ?, updated_by = 'yaml-sync' WHERE id = ? AND origin = 'yaml'"
@@ -581,24 +594,52 @@ async function handleSourceHealth(request, env) {
   const updates = body && Array.isArray(body.updates) ? body.updates : null;
   if (!updates) return errorResp("BAD_REQUEST", "body.updates[] is required");
   const now = new Date().toISOString();
+  const valid = updates.filter((u) => u && u.source_id);
+  const ids = [...new Set(valid.map((u) => u.source_id))];
+  const prevById = new Map();
+  // D1 单条语句绑定变量上限 100，按 90 分块查询
+  for (let i = 0; i < ids.length; i += 90) {
+    const chunk = ids.slice(i, i + 90);
+    const placeholders = chunk.map(() => "?").join(",");
+    const res = await env.DB.prepare(
+      `SELECT id, health, consecutive_failures, last_success_at, last_error, last_item_at FROM sources WHERE id IN (${placeholders})`
+    )
+      .bind(...chunk)
+      .all();
+    for (const r of res.results || []) prevById.set(r.id, r);
+  }
   const stmts = [];
-  for (const u of updates) {
-    if (!u || !u.source_id) continue;
-    stmts.push(
-      env.DB.prepare(
-        `UPDATE sources SET health = ?, consecutive_failures = ?, last_success_at = COALESCE(?, last_success_at),
-           last_error = ?, last_item_at = COALESCE(?, last_item_at), updated_at = ?
-         WHERE id = ?`
-      ).bind(
-        u.health || "ok",
-        Number(u.consecutive_failures || 0),
-        u.last_success_at || null,
-        u.last_error || null,
-        u.last_item_at || null,
-        now,
-        u.source_id
-      )
-    );
+  for (const u of valid) {
+    const health = u.health || "ok";
+    const failures = Number(u.consecutive_failures || 0);
+    const lastError = u.last_error || null;
+    const lastItemAt = u.last_item_at || null;
+    const prev = prevById.get(u.source_id);
+    // 仅在健康状态实际变化（或首次抓到条目）时更新 sources 行，避免每轮全量写回
+    const changed =
+      !prev ||
+      prev.health !== health ||
+      Number(prev.consecutive_failures || 0) !== failures ||
+      (prev.last_error || null) !== lastError ||
+      (lastItemAt && lastItemAt !== prev.last_item_at) ||
+      !prev.last_success_at;
+    if (changed) {
+      stmts.push(
+        env.DB.prepare(
+          `UPDATE sources SET health = ?, consecutive_failures = ?, last_success_at = COALESCE(?, last_success_at),
+             last_error = ?, last_item_at = COALESCE(?, last_item_at), updated_at = ?
+           WHERE id = ?`
+        ).bind(
+          health,
+          failures,
+          u.last_success_at || null,
+          lastError,
+          lastItemAt,
+          now,
+          u.source_id
+        )
+      );
+    }
     const st = u.state || {};
     stmts.push(
       env.DB.prepare(
