@@ -8,7 +8,7 @@
   <link rel="icon" type="image/svg+xml" href="/logo-mark.svg">
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-  <link rel="stylesheet" href="/styles.css?v=20270101-1">
+  <link rel="stylesheet" href="/styles.css?v=20270101-2">
 </head>
 <body>
   <div id="topbar-slot"></div>
@@ -34,10 +34,10 @@
         <img id="posterImg" alt="分享海报，长按可保存到相册" hidden draggable="false">
       </div>
       <div class="poster-actions">
-        <button id="posterSave" class="poster-btn poster-btn-primary" type="button" disabled>
+        <a id="posterSave" class="poster-btn poster-btn-primary" href="#" role="button" aria-disabled="true">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5"/><path d="M4.5 19.5h15"/></svg>
           <span>保存到本地</span>
-        </button>
+        </a>
       </div>
       <p class="poster-hint" id="posterHint" hidden>长按上方海报图片，选择「保存图片」可存入相册</p>
     </div>
@@ -45,6 +45,6 @@
 
   <script src="/config.js?v=20261231-1"></script>
   <script src="/poster.js?v=20261231-2"></script>
-  <script src="/app.js?v=20270101-3"></script>
+  <script src="/app.js?v=20270101-5"></script>
 </body>
 </html>

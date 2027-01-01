@@ -534,9 +534,11 @@ body.poster-open { overflow: hidden; }
   justify-content: center;
   gap: 7px;
   cursor: pointer;
+  text-decoration: none;
   transition: transform 0.12s ease, opacity 0.15s ease, background 0.15s ease;
   -webkit-user-select: none;
   user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 .poster-btn:active { transform: scale(0.98); }
 .poster-btn-primary {
@@ -547,7 +549,8 @@ body.poster-open { overflow: hidden; }
 @media (prefers-color-scheme: dark) {
   .poster-btn-primary { background: #f2f3f5; color: #191919; }
 }
-.poster-btn-primary:disabled { opacity: 0.45; cursor: default; }
+.poster-btn-primary:disabled,
+.poster-btn-primary[aria-disabled="true"] { opacity: 0.45; cursor: default; }
 
 /* ---------- toast ---------- */
 .toast {

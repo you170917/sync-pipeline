@@ -240,7 +240,13 @@
 
   function setPosterReady(ready) {
     if (posterLoading) posterLoading.hidden = ready;
-    if (posterSave) posterSave.disabled = !ready;
+    if (posterSave) {
+      posterSave.setAttribute("aria-disabled", ready ? "false" : "true");
+      if (!ready) {
+        posterSave.setAttribute("href", "#");
+        posterSave.removeAttribute("download");
+      }
+    }
     if (posterHint) posterHint.hidden = !(ready && IS_TOUCH);
   }
 
@@ -302,6 +308,14 @@
     return /MicroMessenger/i.test(ua) || /(?:^|[\s;])QQ\/\d/i.test(ua);
   }
 
+  // iOS 上系统分享面板最可靠（可直接存入相册）；安卓各家内核（含夸克/UC）对 share 支持参差不齐，
+  // 统一让原生链接下载由系统下载器接管
+  function isIOS() {
+    const ua = (typeof navigator !== "undefined" && navigator.userAgent) || "";
+    if (/iPad|iPhone|iPod/i.test(ua)) return true;
+    return typeof navigator !== "undefined" && navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
+  }
+
   // 手机浏览器（夸克/UC、安卓各家内核、iOS 第三方浏览器等）普遍无法可靠保存 blob:/data: 图片，
   // 也无法可靠触发 <a download>；统一把海报托管成真实 https 地址，让原生长按保存/下载器处理
   const POSTER_UPLOAD_MAX_BYTES = 1024 * 1024;
@@ -338,20 +352,73 @@
     }
   }
 
-  // 托管到 Worker 的海报：直接导航到带 Content-Disposition: attachment 的 https 地址，
-  // 由夸克/UC 原生下载器接管（<a download> + blob/data 在这些浏览器上无效）
+  function remoteDownloadUrl(url, filename) {
+    const sep = url.includes("?") ? "&" : "?";
+    return `${url}${sep}download=1&name=${encodeURIComponent(filename)}`;
+  }
+
+  // 托管到 Worker 的海报：跳到带 Content-Disposition: attachment 的 https 地址，
+  // 由夸克/UC 等原生下载器接管（<a download> + blob/data 在这些浏览器上无效）
   function saveRemotePoster() {
     const url = state.poster.remoteUrl;
     if (!url) return false;
     try {
       const name = state.poster.remoteName || posterFilename(state.poster.id);
-      const sep = url.includes("?") ? "&" : "?";
-      location.href = `${url}${sep}download=1&name=${encodeURIComponent(name)}`;
+      location.href = remoteDownloadUrl(url, name);
       showToast(DOWNLOAD_FALLBACK_TIP);
       return true;
     } catch {
       return false;
     }
+  }
+
+  function posterCanShare(filename) {
+    const blob = state.poster.blob;
+    if (!blob || typeof File !== "function") return false;
+    if (typeof navigator === "undefined" || typeof navigator.share !== "function" || typeof navigator.canShare !== "function") {
+      return false;
+    }
+    try {
+      const file = new File([blob], filename, { type: "image/png" });
+      return !!navigator.canShare({ files: [file] });
+    } catch {
+      return false;
+    }
+  }
+
+  // 保存按钮是原生 <a>：安卓手机浏览器不拦截点击，让浏览器按默认链接导航下载
+  // （保留用户手势，夸克/UC/各家系统浏览器才认；JS 触发的下载容易被拦截）
+  function onPosterSaveClick(ev) {
+    if (posterSave && posterSave.getAttribute("aria-disabled") === "true") {
+      ev.preventDefault();
+      return;
+    }
+    if (!state.poster.open || !posterCanvas || !posterCanvas.width) {
+      ev.preventDefault();
+      return;
+    }
+    const filename = posterFilename(state.poster.id);
+    if (state.poster.remoteUrl && IS_TOUCH && !isInAppWeChatOrQQ()) {
+      const hasHref = posterSave && posterSave.getAttribute("href") && posterSave.getAttribute("href") !== "#";
+      if (!isIOS()) {
+        // 安卓：放行原生 <a href> 下载
+        if (hasHref) {
+          showToast(DOWNLOAD_FALLBACK_TIP);
+          return;
+        }
+      } else if (hasHref && posterCanShare(filename)) {
+        // iOS：优先系统分享面板（可存入相册）
+        ev.preventDefault();
+        savePoster();
+        return;
+      } else if (hasHref) {
+        // iOS 不支持文件分享时同样走原生链接导航
+        showToast(DOWNLOAD_FALLBACK_TIP);
+        return;
+      }
+    }
+    ev.preventDefault();
+    savePoster();
   }
 
   // 手机浏览器（Safari/Chrome/国产内核）对 <a download> + blob: URL 支持最好，
@@ -404,14 +471,7 @@
         file = null;
       }
     }
-    let canShare = false;
-    if (file && typeof navigator.share === "function" && typeof navigator.canShare === "function") {
-      try {
-        canShare = !!navigator.canShare({ files: [file] });
-      } catch {
-        canShare = false;
-      }
-    }
+    const canShare = !!file && posterCanShare(filename);
     if (!canShare) {
       // 不支持文件分享的手机浏览器：直接触发下载，同时提示可长按图片保存到相册
       touchDownloadFallback(filename);
@@ -530,55 +590,31 @@
       closePoster();
       return;
     }
+    // 只编码一次 Blob：预览、分享、下载、上传都用它；data URL 仅在微信/QQ（长按保存依赖）
+    // 或 toBlob 不可用时才生成，避免白做一次耗时的重复 PNG 编码
+    let blob = await canvasToBlob(posterCanvas);
     let dataUrl = "";
-    try {
-      dataUrl = posterCanvas.toDataURL("image/png");
-    } catch {
-      dataUrl = "";
+    if (!blob || isInAppWeChatOrQQ()) {
+      try {
+        dataUrl = posterCanvas.toDataURL("image/png");
+      } catch {
+        dataUrl = "";
+      }
+      if (!blob && dataUrl) blob = dataUrlToBlob(dataUrl);
     }
-    // Blob 必须和预览图一起就绪后才启用按钮：系统分享面板、
-    // blob 下载都依赖它，若异步滞后会出现“点了没反应”
-    const blob = (await canvasToBlob(posterCanvas)) || dataUrlToBlob(dataUrl);
     if (rid !== state.poster.renderId || !state.poster.open) return;
-    if (!posterImg || (!dataUrl && !blob)) {
+    if (!posterImg || (!blob && !dataUrl)) {
       showToast("海报生成失败，请稍后重试");
       closePoster();
       return;
     }
+    state.poster.blob = blob || null;
     state.poster.dataUrl = dataUrl;
-    state.poster.blob = blob;
 
-    // 所有手机浏览器（微信/QQ 内置浏览器除外，它们用 data URL 长按保存已稳定）统一上传到 Worker
-    // 换取真实 https 地址：长按保存走图片原生地址，按钮下载走带 attachment 响应头的地址
-    let remoteUrl = "";
-    let remoteName = "";
-    if (blob && IS_TOUCH && !isInAppWeChatOrQQ()) {
-      let uploadBlob = blob;
-      let ext = "png";
-      if (blob.size > POSTER_UPLOAD_MAX_BYTES) {
-        // PNG 过大时改用高质量 JPEG，避免超出服务端 1MB 上传限制
-        const jpeg = await canvasToBlobAs(posterCanvas, "image/jpeg", 0.92);
-        if (jpeg && jpeg.size < blob.size) {
-          uploadBlob = jpeg;
-          ext = "jpg";
-        }
-      }
-      if (rid !== state.poster.renderId || !state.poster.open) return;
-      remoteUrl = await uploadPosterBlob(uploadBlob);
-      if (rid !== state.poster.renderId || !state.poster.open) return;
-      if (remoteUrl) remoteName = posterFilename(key, ext);
-    }
-    state.poster.remoteUrl = remoteUrl;
-    state.poster.remoteName = remoteName;
-
-    // 预览图地址按环境区分：
-    // - 普通手机浏览器：真实 https 地址（上传失败才退回 blob URL）
-    // - 微信/QQ 内置浏览器无法长按保存 blob 图片（提示“保存图片到手机失败”），用 data URL
+    // 先用本地 blob/data 预览立刻显示，再后台上传换真实 https 地址，不让用户干等上传往返
     const preferData = isInAppWeChatOrQQ() && !!dataUrl;
     let src = "";
-    if (remoteUrl) {
-      src = remoteUrl;
-    } else if (blob && !preferData) {
+    if (blob && !preferData) {
       state.poster.blobUrl = URL.createObjectURL(blob);
       src = state.poster.blobUrl;
     } else if (dataUrl) {
@@ -594,6 +630,46 @@
     }
     posterImg.src = src;
     posterImg.hidden = false;
+    if (posterLoading) posterLoading.hidden = true;
+
+    // 手机浏览器（微信/QQ 内置浏览器除外，它们用 data URL 长按保存已稳定）上传到 Worker
+    // 换取真实 https 地址：长按保存走图片原生地址，按钮下载走带 attachment 响应头的地址
+    let remoteUrl = "";
+    let remoteName = "";
+    if (blob && IS_TOUCH && !isInAppWeChatOrQQ()) {
+      // 上传用高质量 JPEG（实测约 PNG 的 40% 体积），明显缩短手机端上传与预览图回源时间
+      let uploadBlob = null;
+      let ext = "png";
+      const jpeg = await canvasToBlobAs(posterCanvas, "image/jpeg", 0.92);
+      if (jpeg && jpeg.size > 0 && jpeg.size <= POSTER_UPLOAD_MAX_BYTES) {
+        uploadBlob = jpeg;
+        ext = "jpg";
+      } else if (blob.size <= POSTER_UPLOAD_MAX_BYTES) {
+        uploadBlob = blob;
+      }
+      if (rid !== state.poster.renderId || !state.poster.open) return;
+      if (uploadBlob) {
+        remoteUrl = await uploadPosterBlob(uploadBlob);
+        if (rid !== state.poster.renderId || !state.poster.open) return;
+      }
+      if (remoteUrl) {
+        remoteName = posterFilename(key, ext);
+        state.poster.remoteUrl = remoteUrl;
+        state.poster.remoteName = remoteName;
+        // 保存按钮指向带下载响应头的真实地址
+        if (posterSave && posterSave.setAttribute) {
+          posterSave.setAttribute("href", remoteDownloadUrl(remoteUrl, remoteName));
+          posterSave.setAttribute("download", remoteName);
+        }
+        // 远程图片预加载完成后再替换预览图（长按可保存真实地址），避免切换时闪白
+        const probe = new Image();
+        probe.onload = () => {
+          if (rid !== state.poster.renderId || !state.poster.open) return;
+          if (posterImg && state.poster.remoteUrl === remoteUrl) posterImg.src = remoteUrl;
+        };
+        probe.src = remoteUrl;
+      }
+    }
     setPosterReady(true);
   }
 
@@ -1038,7 +1114,7 @@
   function initPosterModal() {
     if (!posterModal) return;
     if (posterClose) posterClose.addEventListener("click", closePoster);
-    if (posterSave) posterSave.addEventListener("click", savePoster);
+    if (posterSave) posterSave.addEventListener("click", onPosterSaveClick);
     posterModal.addEventListener("click", (ev) => {
       if (ev.target === posterModal) closePoster();
     });
